@@ -231,3 +231,15 @@ sudo apt purge -y ffmpeg libavdevice61 webp-pixbuf-loader libid3tag0 libimlib2t6
   libavif-gdk-pixbuf libjxl-gdk-pixbuf
 sudo apt autoremove --purge -y
 ```
+
+### 2026-12-16, weston для Wayland-smoke (Debian 13)
+
+Запрошен: `weston` (headless Wayland-композитор для проверки Wayland-пути без Wayland-сессии).
+Новые пакеты (7): `weston libweston-14-0 libseat1 libneatvnc0 libaml0t64 libturbojpeg0 libfreerdp-server3-3`.
+
+Удаление:
+
+```sh
+sudo apt purge -y weston libweston-14-0 libseat1 libneatvnc0 libaml0t64 libturbojpeg0 libfreerdp-server3-3
+sudo apt autoremove --purge -y
+```

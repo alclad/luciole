@@ -642,18 +642,47 @@ Frame pacing на X11: `eglSwapInterval(1)` + хук `presented()` + frame-budge
   `metadataPending` при сидировании пути в тесте), с чистым `TMPDIR` проходит —
   это окружение, не регрессия. Для регресс-теста с WM доустановлен `openbox`
   (записано в `install.md`).
-- **Wayland smoke** на этой машине не запускался: сессия X11 (`XDG_SESSION_TYPE=x11`,
-  `WAYLAND_DISPLAY` пуст).
+- **Wayland smoke** тогда не запускался: сессия X11 (`XDG_SESSION_TYPE=x11`,
+  `WAYLAND_DISPLAY` пуст); позже проверен через headless weston (см. ниже).
 - **AppImage** пересобран с новым бинарником: 25 МБ, sha256
   `cfd607b1f08c013aed00f582917152f0765a2473e6dc9daedde5cd96bdac556f`.
+
+### 2026-12-16, закрытие этапа 1 (select-dropdown, скриншоты, Wayland smoke) — ГОТОВО
+
+- **Select-dropdown под X11 — проверен и работает:** Xvfb :88 + openbox + dbus-run-session,
+  Ctrl+, открывает Settings (отдельное override-redirect X11-окно), клик по первому
+  Select («Открытие элементов») в General открывает popup-окно 208×106 с пунктами
+  «Один щелчок» / «Двойной щелчок» (галочка на текущем), выбор первого пункта закрывает
+  popup и обновляет триггер на «Один щелчок», повторное открытие + Escape закрывает
+  popup. Т.е. путь `DialogDropdown`/`SelectDropdownPopup`/`X11PopupPlatform` полностью
+  рабочий (в текущем Properties-диалоге Select-контрола нет; проверено в Settings,
+  который использует тот же DialogDropdown).
+- **Скриншоты X11:** `SHOTS_BACKEND=x11 SHOTS_OUT=/tmp/luciole-shots-x11-new PAUSE=1
+  tools/screenshots.sh build-release/luciole` — 9 webp 1080×720 (views-grid/list/columns,
+  index-hero, getting-started-window, tabs-split-view, preview-side, sidebar-places,
+  settings), визуально проверены контактным листом. `noctalia` CLI на этой машине нет,
+  поэтому для прогона использован временный stub в `/tmp/luciole-shots-bin/noctalia`,
+  копирующий валидный colors.toml из `docs/user/theming.md` (docs/assets не
+  перезаписывались; цвета отличаются от Ayu, но рендер/попов/диалогов проверен).
+- **Wayland smoke — проверен через headless Weston 14.0.2** (доустановлен
+  `weston`, записан в install.md): `weston --backend=headless-backend.so
+  --renderer=pixman --socket=wayland-luciole --width=1280 --height=800 --no-config`
+  + `WAYLAND_DISPLAY=wayland-luciole LIBGL_ALWAYS_SOFTWARE=1 LUCIOLE_LOG_LEVEL=debug
+  ./build-release/luciole /tmp/luciole-wl-test` (dbus-run-session).
+  Лог: `connected compositor=yes shm=yes xdg-shell=yes xdg-output=yes outputs=1`,
+  output headless 1280×800 scale=1, EGL llvmpipe, `scene draw`/`renderScene` выполнились
+  (2 кадра), процесс жил до таймаута. Wayland-путь не сломан.
+- **Тесты:** 86/86 (см. выше). **Этап 1 закрыт.** Этап 2 (XDND, внешний файловый/картиночный
+  буфер, дробное масштабирование, IME, портал-пикер) не начат — начинать только после
+  отдельного согласования с пользователем.
 
 ### Чеклист верификации X11 (выполнено под Xvfb + openbox + dbus-run-session + LIBGL_ALWAYS_SOFTWARE=1)
 
 | Пункт | Статус |
 |---|---|
 | Сборка -Dx11=enabled / auto / disabled | ✅ все чистые (-Werror, 0 warning) |
-| Все тесты (85) | ✅ 85/85 (parallel может падать на inotify — serially проходят) |
-| Wayland-регресс (smoke) | ✅ connected compositor, рендер, без регрессий |
+| Все тесты (86) | ✅ 86/86 на Debian 13 (`TMPDIR` чистый; parallel проходит) |
+| Wayland-регресс (smoke) | ✅ headless Weston: connected compositor=yes xdg-shell=yes, рендер 2 кадра (llvmpipe) |
 | Окно открывается и рендерит полный UI | ✅ CSD-заголовок/тулбар/сайдбар/сетка миниатюр/статусбар (скриншот >1000 цветов) |
 | Мышь: клик/движение/scroll доходят до сцены | ✅ ButtonPress/Motion/Enter → WorkspaceApplication::pointer |
 | Клавиатура: ввод, Ctrl+Q выход | ✅ xkbcommon-x11, Ctrl+Q завершает |
@@ -664,7 +693,7 @@ Frame pacing на X11: `eglSwapInterval(1)` + хук `presented()` + frame-budge
 | Закрытие по WM (Alt+F4 / WM_DELETE_WINDOW) | ✅ ClientMessage→handleClose→выход |
 | CSD-кнопка закрытия | ✅ local x≈W-18, y≈20 |
 | EGL на X11 (llvmpipe) | ✅ eglGetPlatformDisplayEXT(EGL_PLATFORM_XCB_EXT) |
-| Select-dropdown в диалоге | ⚠️ не подтверждён синтетическим вводом (путь попапа идентичен подменю) |
+| Select-dropdown в диалоге | ✅ Settings General: открывается, рендерится, выбор обновляет триггер, Escape закрывает (Xvfb+openbox) |
 | Текстовый буфер обмена между приложениями | ✅ xclip→app (paste), app→xclip (UTF8/STRING/TARGETS), INCR в обе стороны |
 | Файловый буфер между окнами Luciole | ✅ Ctrl+C/Ctrl+X → Ctrl+V, cut-перемещение очищает selection; межприложенческий файловый/картиночный буфер — этап 2 |
 | Мультиокно (Ctrl+N) и per-window focus | ✅ второе окно, клик-фокус по окнам, Ctrl+Shift+W закрывает сфокусированное |
@@ -673,11 +702,11 @@ Frame pacing на X11: `eglSwapInterval(1)` + хук `presented()` + frame-budge
 | Maximize double-click по strip / F11 fullscreen | ✅ 1280x800 maximize/restore, F11 fullscreen toggle |
 | F2 inline rename / F3 split view | ✅ открываются (raw keycodes из-за xdotool F-квирка под Xvfb) |
 | Bare Xvfb / bare Xephyr без WM | ✅ запуск, рендер, клик, Ctrl+Q; ✅ ручной move/resize/maximize/fullscreen fallback (проверено на bare Xvfb :90; minimize без WM — no-op) |
-| Скриншоты X11 (tools/screenshots.sh SHOTS_BACKEND=x11) | ✅ 9 webp 1080x720 (grid/list/columns/split/settings и др.) |
+| Скриншоты X11 (tools/screenshots.sh SHOTS_BACKEND=x11) | ✅ 9 webp 1080x720, перепроверено 2026-12-16 (с временным stub `noctalia`) |
 | Портал-пикер под X11 | ❌ отключён (этап 2+) |
 
 Скриншоты: /tmp/luciole-step10/{menu2,submenu2,activate}.png, /tmp/final-menu.png;
-X11-прогон tools/screenshots.sh — /tmp/luciole-cb/shots-x11/*.webp.
+X11-прогон tools/screenshots.sh — /tmp/luciole-shots-x11-new/*.webp (актуальный, 2026-12-16).
 
 ## Как собирать и тестировать
 
