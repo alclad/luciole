@@ -595,6 +595,18 @@ Frame pacing на X11: `eglSwapInterval(1)` + хук `presented()` + frame-budge
   переводы/шрифт/иконки загружены, скриншот 1280×800 (1378 цветов), процесс жил и
   рендерил. Для теста использовался throwaway `HOME`/XDG.
 
+### 2026-12-16, git-репозиторий — ГОТОВО
+
+- В папке проекта не было `.git` и скрытых файлов upstream (`.github/`, `.gitignore`,
+  `.clang-format`, `.clang-tidy`) — они восстановлены из `origin/main` (`alclad/luciole`
+  на `019e9e81`). Восстановлен потерянный при переносе CI-шаг Alpine с `-Dx11=disabled`.
+- В `.gitignore` добавлен `*.AppImage` (`build-*/` уже игнорируется). AppImage и
+  `build-release/` в git не попали.
+- `git init -b main`, remote `git@github.com:alclad/luciole.git`, ветка на `origin/main`,
+  коммит `e7e3ca2` `feat(x11): add X11 backend with backend-neutral display layer`
+  (135 files, +9693/−2113), push в `main` (fast-forward `019e9e81..e7e3ca2`).
+  `AGENTS.md` и `install.md` включены в коммит.
+
 ### Чеклист верификации X11 (выполнено под Xvfb + openbox + dbus-run-session + LIBGL_ALWAYS_SOFTWARE=1)
 
 | Пункт | Статус |
