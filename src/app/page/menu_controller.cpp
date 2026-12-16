@@ -15,7 +15,7 @@
 #include "browser/location_presentation.h"
 #include "browser/path_completion.h"
 #include "browser/places.h"
-#include "clipboard/text_clipboard.h"
+#include "clipboard/app_clipboard.h"
 #include "config/keybinds.h"
 #include "config/settings.h"
 #include "config/view_preference_writer.h"

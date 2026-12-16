@@ -32,6 +32,10 @@
 #include "wayland/wayland_connection.h"
 #include "xdg-shell-client-protocol.h"
 
+#ifdef LUCIOLE_HAVE_X11
+#include "clipboard/x11_text_clipboard.h"
+#endif
+
 #ifdef __GLIBC__
 #include <malloc.h>
 #endif
@@ -40,6 +44,7 @@
 #include <cstdlib>
 #include <exception>
 #include <format>
+#include <memory>
 #include <print>
 #include <string>
 #include <utility>
@@ -150,27 +155,48 @@ int luciole::runApplication(const std::optional<std::string>& initialLocation, S
     TextInputService textInput;
     WaylandConnection connection;
     if (!connection.connect()) {
-      throw std::runtime_error("could not connect to Wayland: " + connection.describeDisplayError());
+      throw std::runtime_error(
+          std::string("could not connect to ") + (connection.isX11() ? "X11: " : "Wayland: ")
+          + connection.describeDisplayError()
+      );
     }
     startupTrace("wayland-connected");
-    connection.setTextInputService(&textInput);
+    if (mode == StartupMode::FileChooserService && connection.isX11()) {
+      throw std::runtime_error("--file-chooser-service is not supported under the X11 backend yet");
+    }
+    // Text input (IME) is a Wayland protocol; under X11 the service stays unbound.
+    if (!connection.isX11()) {
+      connection.setTextInputService(&textInput);
+    }
     auto& desktop = connection.extension<luciole::DesktopIntegration>();
-    WaylandTextClipboard clipboard(
-        connection.display(), desktop.dataDeviceManager(), connection.seat(),
-        [&connection] { return connection.lastKeyboardSurface() ? connection.lastInputSerial() : 0; },
-        connection.compositor(), connection.shm()
-    );
-    Input::setTextClipboard(&clipboard);
+    std::unique_ptr<luciole::AppClipboard> clipboard;
+#ifdef LUCIOLE_HAVE_X11
+    luciole::X11TextClipboard* x11Clipboard = nullptr;
+#endif
+    if (connection.isX11()) {
+#ifdef LUCIOLE_HAVE_X11
+      auto ownedClipboard = std::make_unique<luciole::X11TextClipboard>();
+      x11Clipboard = ownedClipboard.get();
+      clipboard = std::move(ownedClipboard);
+#endif
+    } else {
+      clipboard = std::make_unique<luciole::WaylandTextClipboard>(
+          connection.display(), desktop.dataDeviceManager(), connection.seat(),
+          [&connection] { return connection.lastKeyboardSurface() ? connection.lastInputSerial() : 0; },
+          connection.compositor(), connection.shm()
+      );
+    }
+    Input::setTextClipboard(clipboard.get());
     struct ClipboardBinding {
       ~ClipboardBinding() { Input::setTextClipboard(nullptr); }
     } clipboardBinding;
     GlSharedContext graphics;
-    graphics.initialize(connection.display());
+    graphics.initialize(connection.nativeDisplay());
     RenderContext renderer;
     renderer.initialize(graphics);
     applySystemFont(renderer);
     startupTrace("graphics-ready");
-    WorkspaceApplication application(connection, renderer, textInput, clipboard, config.settings().browser);
+    WorkspaceApplication application(connection, renderer, textInput, *clipboard, config.settings().browser);
     application.imageTextures().initialize(&graphics);
     if (mode == StartupMode::Normal) {
       InstanceRequest request{.locations = {}, .activationToken = std::move(activationToken)};
@@ -200,11 +226,11 @@ int luciole::runApplication(const std::optional<std::string>& initialLocation, S
       application.pointer(event);
     });
     connection.setKeyboardEventCallback([&application](const KeyboardEvent& event) { application.keyboard(event); });
-    connection.setKeyboardModifiersCallback([&clipboard](std::uint32_t) { clipboard.refreshDrag(); });
-    connection.setKeyboardFocusCallback([&application, &clipboard](wl_surface* surface, bool entered) {
+    connection.setKeyboardModifiersCallback([&clipboard](std::uint32_t) { clipboard->refreshDrag(); });
+    connection.setKeyboardFocusCallback([&application, &clipboard](display::SurfaceHandle surface, bool entered) {
       application.focus(surface, entered);
       if (entered) {
-        clipboard.keyboardFocusEntered();
+        clipboard->keyboardFocusEntered();
       }
     });
     connection.setOutputChangeCallback([&application, &connection] {
@@ -230,8 +256,14 @@ int luciole::runApplication(const std::optional<std::string>& initialLocation, S
       );
     }
     FileWatchPollSource fontWatch(fontFiles);
+    std::vector<PollSource*> pollSources{&deferred, &timers, &repeat, &glib, &icons, &fontWatch, &application.imageTextures()};
+#ifdef LUCIOLE_HAVE_X11
+    if (x11Clipboard != nullptr) {
+      pollSources.push_back(x11Clipboard);
+    }
+#endif
     MainLoop loop(
-        connection, {&deferred, &timers, &repeat, &glib, &icons, &fontWatch, &application.imageTextures()},
+        connection, std::move(pollSources),
         [&application, &fileManager, &instance, &chooser] {
           const bool running = application.running();
           if ((fileManager && fileManager->awaitingRequest()) || (chooser && chooser->awaitingRequest())) {

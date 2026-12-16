@@ -1,6 +1,8 @@
 #include "clipboard/text_clipboard.h"
 #include "fs/gio_interop.h"
 #include "test_check.h"
+#include "wayland/handle_cast.h"
+#include "wayland_compat.h"
 
 #include <algorithm>
 #include <cerrno>
@@ -219,7 +221,9 @@ namespace {
                 };
                 wl_resource_set_implementation(peer.m_device, &implementation, &peer, nullptr);
               },
+#if LUCIOLE_WL_CORE_RELEASE
           .release = [](wl_client*, wl_resource* resource) { wl_resource_destroy(resource); }
+#endif
       };
       wl_resource_set_implementation(resource, &implementation, data, nullptr);
     }
@@ -252,7 +256,9 @@ namespace {
                       wl_resource_set_implementation(peer.m_surfaceResource, &surface, nullptr, nullptr);
                     },
                 .create_region = nullptr,
+#if LUCIOLE_WL_CORE_RELEASE
                 .release = nullptr
+#endif
             };
             wl_resource_set_implementation(resource, &implementation, data, nullptr);
           }
@@ -349,7 +355,7 @@ namespace {
         DeferredFileDrag request, std::function<void()> finished, std::function<void(bool)> retired = {}
     ) {
       return m_clipboard->startDeferredDrag(
-          std::move(request), m_surface, m_serial, nullptr, std::move(finished), {}, std::move(retired)
+          std::move(request), wayland::toSurfaceHandle(m_surface), m_serial, nullptr, std::move(finished), {}, std::move(retired)
       );
     }
     bool outgoingDrag() const { return m_dragSource != nullptr; }
@@ -574,7 +580,7 @@ namespace {
     peer.delayData();
     bool received = false;
     peer.clipboard().setDropCallbacks(
-        [&](wl_surface*, float, float) {
+        [&](display::SurfaceHandle, float, float) {
           return FileDropTarget{
               .receive =
                   [&](const FilePayload& files, const DropOptions& options, const DropCompletion& finish) {
@@ -609,7 +615,7 @@ namespace {
       bool first = false, second = false;
       peer.delayData();
       peer.clipboard().setDropCallbacks(
-          [&](wl_surface*, float, float) {
+          [&](display::SurfaceHandle, float, float) {
             return FileDropTarget{
                 .receive =
                     [&](const FilePayload& files, const DropOptions& options, const DropCompletion& finish) {
@@ -647,7 +653,7 @@ namespace {
       bool called = false;
       peer.delayData();
       peer.clipboard().setDropCallbacks(
-          [&](wl_surface*, float, float) {
+          [&](display::SurfaceHandle, float, float) {
             return FileDropTarget{
                 .receive = [&](const FilePayload&, const DropOptions&, const DropCompletion&) { called = true; },
                 .failed = [&](const std::string&) { called = true; },
@@ -668,7 +674,7 @@ namespace {
       ClipboardPeer peer;
       bool received = false, failed = false;
       peer.clipboard().setDropCallbacks(
-          [&](wl_surface*, float, float) {
+          [&](display::SurfaceHandle, float, float) {
             return FileDropTarget{
                 .receive = [&](const FilePayload&, const DropOptions&, const DropCompletion&) { received = true; },
                 .failed = [&](const std::string& message) { failed = !message.empty(); },
@@ -696,7 +702,7 @@ namespace {
       std::optional<ExtractionOffer> received;
       DropCompletion finish;
       peer.clipboard().setDropCallbacks(
-          [&](wl_surface*, float, float) {
+          [&](display::SurfaceHandle, float, float) {
             return FileDropTarget{
                 .extract =
                     [&](ExtractionOffer offer, DropCompletion done) {
@@ -728,7 +734,7 @@ namespace {
       ClipboardPeer peer;
       bool called = false;
       peer.clipboard().setDropCallbacks(
-          [&](wl_surface*, float, float) {
+          [&](display::SurfaceHandle, float, float) {
             return FileDropTarget{
                 .receive = [&](const FilePayload&, const DropOptions&, const DropCompletion&) { called = true; },
                 .extract = [&](const ExtractionOffer&, const DropCompletion&) { called = true; },
@@ -751,7 +757,7 @@ namespace {
       ClipboardPeer peer;
       bool received = false, extracted = false;
       peer.clipboard().setDropCallbacks(
-          [&](wl_surface*, float, float) {
+          [&](display::SurfaceHandle, float, float) {
             return FileDropTarget{
                 .receive =
                     [&](const FilePayload& files, const DropOptions& options, const DropCompletion& done) {
@@ -778,7 +784,7 @@ namespace {
       ClipboardPeer peer;
       bool received = false, failed = false;
       peer.clipboard().setDropCallbacks(
-          [&](wl_surface*, float, float) {
+          [&](display::SurfaceHandle, float, float) {
             return FileDropTarget{
                 .extract = [&](const ExtractionOffer&, const DropCompletion&) { received = true; },
                 .failed = [&](const std::string& message) { failed = !message.empty(); }
@@ -804,7 +810,7 @@ namespace {
         std::optional<DropOptions> options;
         DropCompletion finish;
         peer.clipboard().setDropCallbacks(
-            [&](wl_surface*, float, float) {
+            [&](display::SurfaceHandle, float, float) {
               return FileDropTarget{
                   .receive =
                       [&](const FilePayload& payload, DropOptions received, DropCompletion complete) {
@@ -838,7 +844,7 @@ namespace {
       std::optional<DropOptions> options;
       DropCompletion finish;
       peer.clipboard().setDropCallbacks(
-          [&](wl_surface*, float, float) {
+          [&](display::SurfaceHandle, float, float) {
             return FileDropTarget{
                 .receive =
                     [&](const FilePayload&, DropOptions received, DropCompletion complete) {
@@ -863,7 +869,7 @@ namespace {
     // Pinning is a Copy-only operation even when a source offers Move and Ask.
     ClipboardPeer peer;
     peer.clipboard().setDropCallbacks(
-        [](wl_surface*, float, float) {
+        [](display::SurfaceHandle, float, float) {
           return FileDropTarget{
               .receive = [](const FilePayload&, const DropOptions&, const DropCompletion& finish) { finish(true); },
               .preferred = DragAction::Copy,
@@ -1017,7 +1023,7 @@ namespace {
         std::optional<DropOptions> options;
         DropCompletion finish;
         peer.clipboard().setDropCallbacks(
-            [&](wl_surface*, float, float) {
+            [&](display::SurfaceHandle, float, float) {
               return FileDropTarget{
                   .receive =
                       [&](const FilePayload&, DropOptions received, DropCompletion complete) {

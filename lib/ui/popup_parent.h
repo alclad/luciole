@@ -1,13 +1,10 @@
 #pragma once
 
+#include "display/handles.h"
 #include "wayland/popup_parent_attach.h"
 
 #include <cstdint>
 #include <functional>
-
-struct wl_output;
-struct wl_surface;
-struct xdg_surface;
 
 struct PopupAnchorRect {
   std::int32_t x = 0;
@@ -17,9 +14,9 @@ struct PopupAnchorRect {
 };
 
 struct XdgPopupParent {
-  xdg_surface* xdgSurface = nullptr;
-  wl_surface* wlSurface = nullptr;
-  wl_output* output = nullptr;
+  display::RoleHandle xdgSurface = nullptr;
+  display::SurfaceHandle wlSurface = nullptr;
+  display::OutputHandle output = nullptr;
   std::uint32_t serial = 0;
   std::uint32_t width = 0;
   std::uint32_t height = 0;
@@ -34,8 +31,8 @@ using PopupKeyboardGrab = std::function<std::function<void()>()>;
 // Exactly one of attach and xdgSurface names the parent.
 struct PopupSurfaceParent {
   PopupParentAttach attach;
-  xdg_surface* xdgSurface = nullptr;
-  wl_output* output = nullptr;
+  display::RoleHandle xdgSurface = nullptr;
+  display::OutputHandle output = nullptr;
   // Optional; parents that already accept keyboard focus leave it empty.
   PopupKeyboardGrab keyboardGrab;
 };

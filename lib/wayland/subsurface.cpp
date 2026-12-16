@@ -16,7 +16,7 @@ Subsurface::Subsurface(WaylandConnection& connection, SubsurfaceConfig config)
     : Surface(connection), m_config(config) {}
 
 Subsurface::~Subsurface() {
-  m_connection.unregisterSurface(m_surface);
+  m_connection.unregisterSurface(wayland::toSurfaceHandle(m_surface));
   if (m_subsurface != nullptr) {
     wl_subsurface_destroy(m_subsurface);
     m_subsurface = nullptr;
@@ -28,7 +28,8 @@ bool Subsurface::initialize() {
   return false;
 }
 
-bool Subsurface::initialize(wl_surface* parentSurface, wl_output* output) {
+bool Subsurface::initialize(display::SurfaceHandle parentHandle, display::OutputHandle output) {
+  wl_surface* parentSurface = wayland::toWlSurface(parentHandle);
   if (m_connection.compositor() == nullptr || m_connection.shm() == nullptr || !m_connection.hasSubcompositor()) {
     kLog.warn("subsurface skipped: missing compositor/shm/subcompositor globals");
     return false;
@@ -45,7 +46,7 @@ bool Subsurface::initialize(wl_surface* parentSurface, wl_output* output) {
   m_parentSurface = parentSurface;
   m_output = output;
 
-  if (!createWlSurface()) {
+  if (!createNativeSurface()) {
     return false;
   }
 
@@ -53,7 +54,7 @@ bool Subsurface::initialize(wl_surface* parentSurface, wl_output* output) {
   if (const auto* wlOutput = m_connection.findOutputByWl(output); wlOutput != nullptr) {
     bufferScale = wlOutput->scale;
   }
-  m_connection.registerSurfaceOutput(m_surface, output);
+  m_connection.registerSurfaceOutput(wayland::toSurfaceHandle(m_surface), output);
   setBufferScale(bufferScale);
 
   m_subsurface = wl_subcompositor_get_subsurface(m_connection.subcompositor(), m_surface, m_parentSurface);

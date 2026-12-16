@@ -7,7 +7,7 @@
 #include "browser/action_registry.h"
 #include "browser/browser_controller.h"
 #include "browser/location_presentation.h"
-#include "clipboard/text_clipboard.h"
+#include "clipboard/app_clipboard.h"
 #include "core/ui_phase.h"
 #include "fs/filename.h"
 #include "i18n/i18n.h"

@@ -14,12 +14,11 @@
 #include "wayland/popup_surface.h"
 #include "wayland/wayland_connection.h"
 #include "wayland/wayland_seat.h"
-#include "xdg-shell-client-protocol.h"
+#include "display/protocol_constants.h"
 
 #include <algorithm>
 #include <cmath>
 #include <utility>
-#include <wayland-client-protocol.h>
 
 namespace {
 
@@ -214,7 +213,7 @@ void ContextMenuPopup::open(ContextMenuPopupRequest request) {
   }
 
   popup_chrome::setContentInputRegion(*m_surface, chrome);
-  m_wlSurface = m_surface->wlSurface();
+  m_wlSurface = m_surface->surfaceHandle();
   m_pointerParentSurface = request.pointerParentSurface;
   s_openMenu = this;
 }
@@ -471,10 +470,10 @@ bool ContextMenuPopup::dispatchKeyboardEvent(const KeyboardEvent& event) {
   return true;
 }
 
-wl_surface* ContextMenuPopup::wlSurface() const noexcept { return m_wlSurface; }
+display::SurfaceHandle ContextMenuPopup::surfaceHandle() const noexcept { return m_wlSurface; }
 
-xdg_surface* ContextMenuPopup::xdgSurface() const noexcept {
-  return m_surface != nullptr ? m_surface->xdgSurface() : nullptr;
+display::RoleHandle ContextMenuPopup::roleHandle() const noexcept {
+  return m_surface != nullptr ? m_surface->roleHandle() : nullptr;
 }
 
 std::uint32_t ContextMenuPopup::width() const noexcept { return m_surface != nullptr ? m_surface->width() : 0; }

@@ -27,7 +27,7 @@ The package metadata in [nix/package.nix](nix/package.nix) uses:
 
 ## Platforms and toolchain
 
-Linux with a Wayland compositor and EGL/OpenGL ES support is required. Neither the Noctalia shell nor Umbriel is a runtime dependency. Luciole uses a static internal copy of Noctalia's UI library, without a Qt or GTK widget dependency.
+Linux with a Wayland compositor or an X11 server, plus EGL/OpenGL ES support, is required. The backend is chosen at runtime (`WAYLAND_DISPLAY` → Wayland, else `DISPLAY` → X11; override with `--backend=wayland|x11|auto` or `LUCIOLE_BACKEND`). X11 support is built when the `x11` meson feature is enabled (auto by default) and the xcb libraries are present; `-Dx11=disabled` builds a Wayland-only binary without them. Neither the Noctalia shell nor Umbriel is a runtime dependency. Luciole uses a static internal copy of Noctalia's UI library, without a Qt or GTK widget dependency.
 
 The flake declares `x86_64-linux` and `aarch64-linux`. Builds and runtime checks are verified on x86_64; ARM outputs have only been evaluated. CI additionally builds with Alpine edge's native musl toolchain on x86_64, runs the folder-total and disk-usage suites, and checks `--help` and `--version` without a compositor. This does not cover a graphical Alpine session or other musl distributions and architectures.
 
@@ -72,6 +72,7 @@ These are pkg-config modules or header paths. Install the corresponding developm
 | `wayland-protocols` | 1.49+; build-time protocol definitions |
 | `wayland-client`, `wayland-egl`, `wayland-cursor` | Wayland libraries |
 | `egl`, `glesv2` | EGL/OpenGL ES; shared-library detection also supports wayland-egl/libepoxy fallbacks |
+| `xcb`, `xcb-randr`, `xcb-xfixes`, `xcb-cursor`, `xcb-shape`, `xcb-xkb`, `xcb-icccm`, `xkbcommon-x11` | X11 backend; only when the `x11` meson feature is enabled (auto). `-Dx11=disabled` omits them |
 | `gio-2.0`, `gio-unix-2.0` | GLib/GIO 2.76+ |
 | `glib-2.0` | GLib |
 | `libcurl` | 7.85+; HTTP transport |

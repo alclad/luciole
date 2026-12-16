@@ -8,6 +8,7 @@
 #include "app/palette_watcher.h"
 #include "app/window_move_gesture.h"
 #include "browser/tab_workspace.h"
+#include "clipboard/app_clipboard.h"
 #include "config/state_store.h"
 #include "core/timer_manager.h"
 #include "fs/recent_files.h"
@@ -96,7 +97,7 @@ class WorkspaceApplication {
 public:
   WorkspaceApplication(
       WaylandConnection& connection, RenderContext& renderer, TextInputService& input,
-      luciole::WaylandTextClipboard& clipboard, luciole::BrowserSettings settings
+      luciole::AppClipboard& clipboard, luciole::BrowserSettings settings
   );
   SharedTextureCache& imageTextures();
 
@@ -108,8 +109,8 @@ public:
   // FileChooser portal request: one chooser window that answers `call`.
   void choose(luciole::FileChooserRequest request, const std::shared_ptr<luciole::FileChooserCall>& call);
   bool hasWindows() const;
-  void focus(wl_surface* surface, bool entered);
-  void outputChanged(wl_output* output);
+  void focus(display::SurfaceHandle surface, bool entered);
+  void outputChanged(display::OutputHandle output);
   void iconsChanged();
   // The system font changed (already applied to the renderer): lays every window out again.
   void fontChanged();
@@ -190,7 +191,7 @@ private:
   WaylandConnection& m_connection;
   RenderContext& m_renderer;
   TextInputService& m_input;
-  luciole::WaylandTextClipboard& m_clipboard;
+  luciole::AppClipboard& m_clipboard;
   luciole::BrowserSettings m_defaults;
   // Applies colors.toml before any surface is built, then follows its changes.
   luciole::PaletteWatcher m_palette;

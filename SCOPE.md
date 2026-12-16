@@ -18,7 +18,7 @@ Read the project [ethos](https://noctalia.dev/ethos) for the values behind these
 - **An image viewer.** Thumbnails and previews are in scope; slideshows, editing, and viewer-style navigation are not. Open With hands the file to a real viewer.
 - **A terminal pane.** The open terminal action and custom scripts already cover this.
 - **Changes to `lib/`.** It is a copy of noctalia-shell code. Fixes and features for it go upstream to noctalia-shell.
-- **Other toolkits or backends:** Qt, GTK, X11, or software rendering.
+- **Other toolkits or backends:** Qt, GTK, or software rendering. (X11 is supported as an alternative to Wayland in this fork; see the backend layer in `lib/display/` and `lib/x11/`.)
 - **A plugin system, embedded scripting language, or runtime module loading.** Custom scripts are the extension point.
 - **Built-in editors and players:** text editing, audio or video playback, or a PDF reader. Previewing is in scope; editing and playback are not.
 - **Desktop shell duties:** desktop icons, a desktop mode, wallpaper handling, launchers, or application menus. Those belong to a shell, for example [Noctalia](https://github.com/noctalia-dev/noctalia).

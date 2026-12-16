@@ -2,7 +2,7 @@
 
 #include "core/input/keybind_matcher.h"
 #include "core/ui_strings.h"
-#include "cursor-shape-v1-client-protocol.h"
+#include "display/protocol_constants.h"
 #include "render/animation/animation_manager.h"
 #include "render/core/render_styles.h"
 #include "render/scene/input_area.h"

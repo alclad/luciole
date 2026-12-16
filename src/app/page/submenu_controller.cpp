@@ -171,7 +171,7 @@ bool SubmenuController::create(float width, float height) {
       .serial = m_page.popupSerial()
   };
   if (!m_surface->initializeAsChild(
-          menuSurface->xdgSurface(), m_connection.outputForSurface(m_page.surface().wlSurface()), config
+          menuSurface->roleHandle(), m_connection.outputForSurface(m_page.surface().surfaceHandle()), config
       )) {
     close();
     return false;
@@ -217,11 +217,11 @@ void SubmenuController::dismiss() {
   });
 }
 
-bool SubmenuController::owns(const wl_surface* surface) const { return m_surface && m_surface->wlSurface() == surface; }
+bool SubmenuController::owns(display::SurfaceHandle surface) const { return m_surface && m_surface->surfaceHandle() == surface; }
 
-void SubmenuController::outputChanged(wl_output* output) {
-  if (m_surface && m_connection.outputForSurface(m_surface->wlSurface()) == output) {
-    m_surface->onSurfaceOutputEnter(m_surface->wlSurface(), output);
+void SubmenuController::outputChanged(display::OutputHandle output) {
+  if (m_surface && m_connection.outputForSurface(m_surface->surfaceHandle()) == output) {
+    m_surface->onSurfaceOutputEnter(m_surface->surfaceHandle(), output);
   }
 }
 

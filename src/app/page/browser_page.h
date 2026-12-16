@@ -40,7 +40,7 @@
 #include "browser/path_completion.h"
 #include "browser/selection_tools.h"
 #include "browser/tab_workspace.h"
-#include "clipboard/text_clipboard.h"
+#include "clipboard/app_clipboard.h"
 #include "config/settings.h"
 #include "config/view_preference_writer.h"
 #include "core/timer_manager.h"
@@ -89,7 +89,7 @@ public:
   // dispatcher of the window that owns `surface`.
   BrowserPage(
       WaylandConnection& connection, RenderContext& renderer, TextInputService& textInput,
-      const luciole::BrowserSettings& settings, luciole::WaylandTextClipboard& clipboard,
+      const luciole::BrowserSettings& settings, luciole::AppClipboard& clipboard,
       luciole::WindowSurface& surface, InputDispatcher& dispatcher, AnimationManager& animations,
       luciole::PinService& pins, luciole::DriveMonitor& drives, luciole::FileIconCache& icons,
       luciole::ThumbnailService& thumbnails, luciole::ViewPreferenceWriter& preferences,
@@ -186,7 +186,7 @@ public:
   void setHasOther(std::function<bool()> callback);
   void setPopupAvailable(std::function<bool()> callback);
   void setForeignDrop(std::function<std::optional<std::pair<luciole::Location, LayoutRect>>(float, float)> callback);
-  bool popupOwns(wl_surface* surface) const;
+  bool popupOwns(display::SurfaceHandle surface) const;
   bool popupCapturesAllKeys() const;
   bool popup() const;
   bool dimsWindow() const;
@@ -225,7 +225,7 @@ public:
   void transferTo(const luciole::Location& destination, bool copy);
   std::optional<std::pair<luciole::Location, LayoutRect>> foreignTarget(float x, float y) const;
 
-  void outputChanged(wl_output* output);
+  void outputChanged(display::OutputHandle output);
 
   void pointer(const PointerEvent& event);
 
@@ -411,7 +411,7 @@ private:
   ContextMenuControl* contextMenu() override;
   std::uint32_t popupSerial() override;
   float popupMaxHeight() const override;
-  luciole::WaylandTextClipboard& clipboard() override;
+  luciole::AppClipboard& clipboard() override;
   luciole::WindowSurface& surface() override;
   InputDispatcher& dispatcher() override;
   void focusFileList() override;
@@ -525,7 +525,7 @@ private:
   int m_millerIconSize = 0;
   double m_zoomScroll = 0;
   luciole::ViewMode m_viewMode;
-  luciole::WaylandTextClipboard& m_clipboard;
+  luciole::AppClipboard& m_clipboard;
   luciole::TerminalLauncher m_terminal;
   luciole::PathCompletion m_siblingCompletion;
   std::optional<luciole::ViewMode> m_appliedViewMode;

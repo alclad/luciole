@@ -1,6 +1,6 @@
 #include "ui/controls/drag_source.h"
 
-#include "cursor-shape-v1-client-protocol.h"
+#include "display/protocol_constants.h"
 #include "render/core/renderer.h"
 #include "render/scene/input_area.h"
 #include "ui/drag_drop_controller.h"

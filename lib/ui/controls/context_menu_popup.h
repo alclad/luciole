@@ -19,7 +19,6 @@ class RenderContext;
 class WaylandConnection;
 struct KeyboardEvent;
 struct PointerEvent;
-struct wl_surface;
 class ContextMenuPopupTestAccess;
 
 struct ContextMenuPopupPlacement {
@@ -51,7 +50,7 @@ struct ContextMenuPopupRequest {
   PopupSurfaceParent parent;
   // Surface whose pointer events are translated into menu coordinates while a press holds the
   // pointer capture (scrollbar thumb drags leaving the popup).
-  wl_surface* pointerParentSurface = nullptr;
+  display::SurfaceHandle pointerParentSurface = nullptr;
   // Serial of the input event that requested this popup. When absent, legacy
   // callers retain the previous last-input-serial behavior.
   std::optional<std::uint32_t> inputSerial = std::nullopt;
@@ -74,8 +73,8 @@ public:
 
   bool onPointerEvent(const PointerEvent& event);
   void onKeyboardEvent(const KeyboardEvent& event);
-  wl_surface* wlSurface() const noexcept;
-  xdg_surface* xdgSurface() const noexcept;
+  display::SurfaceHandle surfaceHandle() const noexcept;
+  display::RoleHandle roleHandle() const noexcept;
   std::uint32_t width() const noexcept;
   std::uint32_t height() const noexcept;
 
@@ -95,8 +94,8 @@ private:
   ScrollView* m_scrollView = nullptr;
   ContextMenuControl* m_menu = nullptr;
   std::size_t m_highlightedIndex = 0;
-  wl_surface* m_wlSurface = nullptr;
-  wl_surface* m_pointerParentSurface = nullptr;
+  display::SurfaceHandle m_wlSurface = nullptr;
+  display::SurfaceHandle m_pointerParentSurface = nullptr;
   bool m_pointerInside = false;
 
   void restoreParentKeyboardInteractivity();

@@ -7,7 +7,7 @@
 #include "config/settings.h"
 #include "config/view_preference_writer.h"
 #include "core/input/key_symbols.h"
-#include "cursor-shape-v1-client-protocol.h"
+#include "display/protocol_constants.h"
 #include "i18n/i18n.h"
 #include "platform/desktop_integration.h"
 #include "render/scene/input_area.h"

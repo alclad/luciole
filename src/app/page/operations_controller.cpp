@@ -3,7 +3,7 @@
 #include "app/operation_hub.h"
 #include "app/page/active_popup.h"
 #include "app/page/page_context.h"
-#include "clipboard/text_clipboard.h"
+#include "clipboard/app_clipboard.h"
 #include "i18n/i18n.h"
 #include "platform/desktop_integration.h"
 #include "render/animation/animation_manager.h"

@@ -1,6 +1,6 @@
 #include "render/scene/input_area.h"
 
-#include "cursor-shape-v1-client-protocol.h"
+#include "display/protocol_constants.h"
 
 #include <algorithm>
 #include <chrono>

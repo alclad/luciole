@@ -1,5 +1,7 @@
 #include "wayland/text_input_service.h"
 
+#include "wayland/handle_cast.h"
+
 #include "core/log.h"
 #include "text-input-unstable-v3-client-protocol.h"
 
@@ -13,11 +15,11 @@ namespace {
   constexpr std::size_t kMaxSurroundingTextBytes = 4000;
 
   void textInputEnter(void* data, zwp_text_input_v3* /*textInput*/, wl_surface* surface) {
-    static_cast<TextInputService*>(data)->handleEnter(surface);
+    static_cast<TextInputService*>(data)->handleEnter(wayland::toSurfaceHandle(surface));
   }
 
   void textInputLeave(void* data, zwp_text_input_v3* /*textInput*/, wl_surface* surface) {
-    static_cast<TextInputService*>(data)->handleLeave(surface);
+    static_cast<TextInputService*>(data)->handleLeave(wayland::toSurfaceHandle(surface));
   }
 
   void textInputPreeditString(
@@ -152,8 +154,8 @@ void TextInputService::cleanup() {
 bool TextInputService::isAvailable() const noexcept { return m_textInput != nullptr; }
 
 void TextInputService::setFocusedClient(
-    wl_surface* surface, TextInputClient* client, bool acceptKeyboardFocusActivation,
-    wl_surface* keyboardFocusParentSurface
+    display::SurfaceHandle surface, TextInputClient* client, bool acceptKeyboardFocusActivation,
+    display::SurfaceHandle keyboardFocusParentSurface
 ) {
   if (surface == nullptr || client == nullptr) {
     clearFocusedClient(m_activeClient);
@@ -206,7 +208,7 @@ void TextInputService::notifyClientStateChanged(TextInputClient* client, TextInp
   commitActiveState(cause);
 }
 
-bool TextInputService::transferFocusedClient(wl_surface* surface, TextInputClient* from, TextInputClient* to) {
+bool TextInputService::transferFocusedClient(display::SurfaceHandle surface, TextInputClient* from, TextInputClient* to) {
   if (!m_applyingEdit
       || !m_enabled
       || to == nullptr
@@ -222,7 +224,7 @@ bool TextInputService::transferFocusedClient(wl_surface* surface, TextInputClien
   return true;
 }
 
-void TextInputService::onKeyboardFocusSurface(wl_surface* surface, bool entered) {
+void TextInputService::onKeyboardFocusSurface(display::SurfaceHandle surface, bool entered) {
   if (entered) {
     m_keyboardFocusSurface = surface;
   } else if (m_keyboardFocusSurface == surface) {
@@ -250,7 +252,7 @@ bool TextInputService::activeSurfaceAcceptsTextInput() const noexcept {
   return m_keyboardFocusParentSurface != nullptr && m_keyboardFocusSurface == m_keyboardFocusParentSurface;
 }
 
-void TextInputService::handleEnter(wl_surface* surface) {
+void TextInputService::handleEnter(display::SurfaceHandle surface) {
   m_enteredSurface = surface;
   m_pendingEdit = {};
   m_lastCommittedState.reset();
@@ -259,7 +261,7 @@ void TextInputService::handleEnter(wl_surface* surface) {
   }
 }
 
-void TextInputService::handleLeave(wl_surface* surface) {
+void TextInputService::handleLeave(display::SurfaceHandle surface) {
   if (m_enteredSurface != surface) {
     return;
   }
@@ -338,7 +340,7 @@ void TextInputService::disableActive() {
   if (activeSurfaceAcceptsTextInput()) {
     zwp_text_input_v3_disable(m_textInput);
     commitProtocolState();
-    wl_surface_commit(m_activeSurface);
+    wl_surface_commit(wayland::toWlSurface(m_activeSurface));
   }
   m_enabled = false;
 }
@@ -388,7 +390,7 @@ void TextInputService::commitActiveState(TextInputChangeCause cause) {
   );
   m_lastCommittedState = std::move(signature);
   commitProtocolState();
-  wl_surface_commit(m_activeSurface);
+  wl_surface_commit(wayland::toWlSurface(m_activeSurface));
 }
 
 void TextInputService::commitProtocolState() {

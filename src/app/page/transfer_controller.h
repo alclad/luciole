@@ -2,7 +2,7 @@
 
 #include "browser/action_registry.h"
 #include "browser/job_routing.h"
-#include "clipboard/text_clipboard.h"
+#include "clipboard/app_clipboard.h"
 #include "core/timer_manager.h"
 #include "fs/transfer_types.h"
 #include "platform/extraction_launcher.h"

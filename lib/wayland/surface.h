@@ -1,6 +1,9 @@
 #pragma once
 
 #include "core/timer_manager.h"
+#include "display/handles.h"
+#include "display/input_rect.h"
+#include "display/surface_platform.h"
 #include "render/core/render_styles.h"
 #include "render/render_target.h"
 
@@ -13,25 +16,16 @@
 #include <string_view>
 #include <vector>
 
-struct wl_callback;
-struct wl_output;
+// Transitional: role subclasses still reach the raw wl_surface through m_surface until their
+// protocol code moves into per-backend role implementations (step 6).
 struct wl_surface;
-struct wp_fractional_scale_v1;
-struct wp_viewport;
 
 class AnimationManager;
 class Node;
 class RenderContext;
 class WaylandConnection;
-
-struct InputRect {
-  int x = 0;
-  int y = 0;
-  int width = 0;
-  int height = 0;
-
-  bool operator==(const InputRect&) const = default;
-};
+class WaylandSurfacePlatform;
+class X11SurfacePlatform;
 
 struct SurfaceIdleProfileEntry {
   std::string label;
@@ -67,7 +61,7 @@ public:
   using UpdateCallback = std::function<void()>;
   using FrameTickCallback = std::function<void(float deltaMs)>;
   using ScaleChangedCallback = std::function<void(float scale)>;
-  using OutputChangedCallback = std::function<void(wl_output* output)>;
+  using OutputChangedCallback = std::function<void(display::OutputHandle output)>;
   using FirstFrameGate = std::function<bool()>;
 
   explicit Surface(WaylandConnection& connection);
@@ -135,7 +129,7 @@ public:
   void setOverlayNode(Node* node);
   RenderContext* renderContext() const noexcept { return m_renderContext; }
   RenderTarget& renderTarget() noexcept { return m_renderTarget; }
-  wl_surface* wlSurface() const noexcept { return m_surface; }
+  display::SurfaceHandle surfaceHandle() const noexcept { return m_platform->surfaceHandle(); }
   const std::string& debugName() const noexcept { return m_debugName; }
   std::uint32_t width() const noexcept { return m_width; }
   std::uint32_t height() const noexcept { return m_height; }
@@ -144,9 +138,8 @@ public:
   std::uint32_t bufferWidthFor(std::uint32_t logicalWidth) const noexcept;
   std::uint32_t bufferHeightFor(std::uint32_t logicalHeight) const noexcept;
 
-  static void handleFrameDone(void* data, wl_callback* callback, std::uint32_t callbackData);
-  void onSurfaceOutputEnter(wl_surface* surface, wl_output* output);
-  void onSurfaceOutputLeave(wl_surface* surface, wl_output* output);
+  void onSurfaceOutputEnter(display::SurfaceHandle surface, display::OutputHandle output);
+  void onSurfaceOutputLeave(display::SurfaceHandle surface, display::OutputHandle output);
   static bool hasPendingFrameWork();
   static void drainPendingFrameWork();
   static bool hasPendingRenders();
@@ -155,20 +148,20 @@ public:
   void onPreferredFractionalScale(std::uint32_t numerator);
 
 protected:
-  virtual bool createWlSurface();
+  friend class WaylandSurfacePlatform;
+  friend class X11SurfacePlatform;
+
+  virtual bool createNativeSurface();
   virtual void onConfigure(std::uint32_t width, std::uint32_t height);
   virtual void render();
   virtual void onFrameCallbackDone();
   virtual void onScaleChanged();
+  // Frame-completion hook invoked by the platform when a frame callback (Wayland) or the
+  // frame-budget timer (X11) fires. Runs the scheduling core's deltaMs/tick/queue logic.
+  void frameDone();
   // Debug traces enabled by <envPrefix>_BLUR_TRACE, for role-specific events of derived surfaces.
   void traceEvent(std::string_view event) const;
   void traceRegionEvent(std::string_view event, const std::vector<InputRect>& rects) const;
-  void initializeSurfaceScaleProtocol();
-  void applySurfaceScaleState();
-  // Sets the viewport source crop for the buffer the next swap attaches; call right before that swap.
-  void applyViewportSource(std::uint32_t bufferWidth, std::uint32_t bufferHeight);
-  // Clears any pending viewport source crop (e.g. after a failed swap) so a later commit stays in bounds.
-  void clearViewportSource();
   // Seed the surface-local configured scale (/120 numerator) from a known output
   // before first sizing, so explicit-output roles measure at the right scale.
   void setConfiguredScaleNumerator(std::uint32_t numerator) noexcept;
@@ -202,6 +195,7 @@ private:
   void resizeRenderTarget();
   std::uint32_t effectiveScaleNumerator() const noexcept;
 
+  std::unique_ptr<SurfacePlatform> m_platform;
   RenderContext* m_renderContext = nullptr;
   RenderTarget m_renderTarget;
   AnimationManager* m_animationManager = nullptr;
@@ -221,18 +215,11 @@ private:
   Timer m_pendingContentTimer;
   bool m_holdFirstFrameForPendingContent = true;
   bool m_firstFrameRendered = false;
-  wl_callback* m_frameCallback = nullptr;
-  wp_viewport* m_viewport = nullptr;
-  // Last wl_fixed_t source size sent on m_viewport; 0 = unset.
-  std::int32_t m_viewportSourceWidth = 0;
-  std::int32_t m_viewportSourceHeight = 0;
-  wp_fractional_scale_v1* m_fractionalScale = nullptr;
   std::optional<std::chrono::steady_clock::time_point> m_lastFrameAt;
   bool m_updateRequested = false;
   bool m_layoutRequested = false;
   bool m_redrawRequested = false;
   bool m_running = false;
-  bool m_opaque = false;
   bool m_configured = false;
   bool m_inFrameHandler = false;
   bool m_inPrepareFrame = false;

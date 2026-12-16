@@ -11,6 +11,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <print>
+#include <string>
+#include <vector>
 
 namespace {
 
@@ -26,6 +28,8 @@ folder and browse the archive.
 Options:
   -h, --help             Show this help
   -v, --version          Show version and build revision
+  --backend=MODE         Display backend: wayland, x11, or auto (default auto;
+                         also LUCIOLE_BACKEND env)
   completions <shell>    Print bash, zsh, or fish shell completions
   config validate <file> Validate one TOML settings file without opening a window
 )";
@@ -47,6 +51,25 @@ Options:
 } // namespace
 
 int luciole::runCli(std::span<const std::string_view> args) {
+  // --backend=wayland|x11|auto (or --backend <value>) selects the display backend.
+  // Export it so the backend factory sees it; an explicit flag wins over the env.
+  std::vector<std::string_view> filtered;
+  filtered.reserve(args.size());
+  for (std::size_t i = 0; i < args.size(); ++i) {
+    const std::string_view arg = args[i];
+    if (arg.starts_with("--backend=")) {
+      setenv("LUCIOLE_BACKEND", std::string(arg.substr(10)).c_str(), 1);
+      continue;
+    }
+    if (arg == "--backend" && i + 1 < args.size()) {
+      setenv("LUCIOLE_BACKEND", std::string(args[i + 1]).c_str(), 1);
+      ++i;
+      continue;
+    }
+    filtered.push_back(arg);
+  }
+  args = filtered;
+
   if (!args.empty() && args.front() == "--preview-metadata-worker") {
     return runPreviewMetadataWorker(args.subspan(1));
   }

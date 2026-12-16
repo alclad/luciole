@@ -172,12 +172,30 @@ namespace {
 GlSharedContext::~GlSharedContext() { cleanup(); }
 
 void GlSharedContext::initialize(wl_display* display, bool createSharedContext) {
-  if (display == nullptr) {
-    throw std::runtime_error("GlSharedContext requires a valid Wayland display");
-  }
+  initialize(display::NativeDisplay{.kind = display::NativeDisplayKind::Wayland, .wlDisplay = display}, createSharedContext);
+}
 
+void GlSharedContext::initialize(display::NativeDisplay display, bool createSharedContext) {
   dlerror();
-  m_display = eglGetDisplay(reinterpret_cast<EGLNativeDisplayType>(display));
+  if (display.kind == display::NativeDisplayKind::X11) {
+    if (display.xcbConnection == nullptr) {
+      throw std::runtime_error("GlSharedContext requires a valid X11 connection");
+    }
+    m_display = EGL_NO_DISPLAY;
+    if (auto* getPlatformDisplay =
+            reinterpret_cast<PFNEGLGETPLATFORMDISPLAYEXTPROC>(eglGetProcAddress("eglGetPlatformDisplayEXT"));
+        getPlatformDisplay != nullptr) {
+      m_display = getPlatformDisplay(EGL_PLATFORM_XCB_EXT, display.xcbConnection, nullptr);
+    }
+    if (m_display == EGL_NO_DISPLAY) {
+      m_display = eglGetDisplay(reinterpret_cast<EGLNativeDisplayType>(display.xcbConnection));
+    }
+  } else {
+    if (display.wlDisplay == nullptr) {
+      throw std::runtime_error("GlSharedContext requires a valid Wayland display");
+    }
+    m_display = eglGetDisplay(reinterpret_cast<EGLNativeDisplayType>(display.wlDisplay));
+  }
   if (m_display == EGL_NO_DISPLAY) {
     const char* loaderError = dlerror();
     const std::string loaderDetail = loaderError != nullptr ? loaderError : "";

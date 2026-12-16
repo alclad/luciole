@@ -168,7 +168,7 @@ void ProgramController::launch(
   ++m_pending;
   const std::weak_ptr<int> lifetime = m_lifetime;
   m_connection.extension<luciole::DesktopIntegration>().requestActivation(
-      m_page.surface().wlSurface(), m_connection.lastInputSerial(), {},
+      m_page.surface().surfaceHandle(), m_connection.lastInputSerial(), {},
       [this, lifetime, request, program = std::move(program), folder, arguments = std::move(arguments), terminal,
        token](std::string activation) mutable {
         if (lifetime.expired()) {

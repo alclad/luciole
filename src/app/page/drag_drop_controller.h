@@ -2,7 +2,7 @@
 
 #include "browser/directory_model.h"
 #include "browser/places.h"
-#include "clipboard/text_clipboard.h"
+#include "clipboard/app_clipboard.h"
 #include "config/state_store.h"
 #include "core/timer_manager.h"
 #include "fs/location.h"

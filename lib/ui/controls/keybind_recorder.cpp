@@ -4,7 +4,7 @@
 #include "core/input/key_modifiers.h"
 #include "core/input/key_symbols.h"
 #include "core/input/keybind_matcher.h"
-#include "cursor-shape-v1-client-protocol.h"
+#include "display/protocol_constants.h"
 #include "render/core/renderer.h"
 #include "render/scene/input_area.h"
 #include "render/scene/input_dispatcher.h"

@@ -368,9 +368,9 @@ void FileChooserSession::sync() {
     return;
   }
   // The dropdown opens on the window's output, which is known only once the window entered one.
-  if (auto* output = m_connection.outputForSurface(m_surface->wlSurface()); output && output != m_dropdownOutput) {
+  if (auto* output = m_connection.outputForSurface(m_surface->surfaceHandle()); output && output != m_dropdownOutput) {
     m_dropdownOutput = output;
-    m_dropdown.setParent(m_surface->xdgSurface(), m_surface->wlSurface(), output);
+    m_dropdown.setParent(m_surface->roleHandle(), m_surface->surfaceHandle(), output);
   }
   if (saving()) {
     syncSave();
@@ -747,7 +747,7 @@ bool FileChooserSession::pointer(const PointerEvent& event) {
   if (!m_dropdown.isSelectDropdownOpen()) {
     return false;
   }
-  if (event.surface == m_dropdown.wlSurface()) {
+  if (event.surface == m_dropdown.surfaceHandle()) {
     (void)m_dropdown.onPointerEvent(event);
     return true;
   }

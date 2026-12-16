@@ -70,6 +70,33 @@ else
   add_project_arguments('-D_GLIBCXX_ASSERTIONS', language: 'cpp')
 endif
 
+# X11/Xorg backend (step 9). auto: enabled when every xcb dependency is present;
+# disabled: no xcb packages are required and no X11 code is compiled.
+x11_feature = get_option('x11')
+x11_deps = []
+x11_enabled = false
+if x11_feature.enabled() or x11_feature.auto()
+  x11_deps = [
+    dependency('xcb', required: x11_feature),
+    dependency('xcb-randr', required: x11_feature),
+    dependency('xcb-xfixes', required: x11_feature),
+    dependency('xcb-cursor', required: x11_feature),
+    dependency('xcb-shape', required: x11_feature),
+    dependency('xcb-xkb', required: x11_feature),
+    dependency('xcb-icccm', required: x11_feature),
+    dependency('xkbcommon-x11', required: x11_feature),
+  ]
+  x11_enabled = true
+  foreach x11_dep : x11_deps
+    if not x11_dep.found()
+      x11_enabled = false
+    endif
+  endforeach
+endif
+if x11_enabled
+  add_project_arguments('-DLUCIOLE_HAVE_X11', language: 'cpp')
+endif
+
 subdir('lib')
 
 build_config = configuration_data()
@@ -346,16 +373,22 @@ thumbnails_dep = declare_dependency(link_with: thumbnails_lib, include_directori
 )
 
 wayland_client = dependency('wayland-client')
+clipboard_sources = files(
+  'src/clipboard/file_payload.cpp',
+  'src/clipboard/text_clipboard.cpp',
+)
+clipboard_dependencies = [fs_dep, noctalia_ui_dep, wayland_client]
+if x11_enabled
+  clipboard_sources += files('src/clipboard/x11_text_clipboard.cpp')
+  clipboard_dependencies += x11_deps
+endif
 clipboard_lib = static_library('luciole-clipboard',
-  files(
-    'src/clipboard/file_payload.cpp',
-    'src/clipboard/text_clipboard.cpp',
-  ),
+  clipboard_sources,
   include_directories: src_inc,
-  dependencies: [fs_dep, noctalia_ui_dep, wayland_client],
+  dependencies: clipboard_dependencies,
 )
 clipboard_dep = declare_dependency(link_with: clipboard_lib, include_directories: src_inc,
-  dependencies: [fs_dep, noctalia_ui_dep, wayland_client],
+  dependencies: clipboard_dependencies,
 )
 
 platform_lib = static_library('luciole-platform',

@@ -26,7 +26,7 @@ bool DialogDropdown::pointer(const PointerEvent& event) {
   if (!isSelectDropdownOpen()) {
     return false;
   }
-  if (event.surface == m_dropdown->wlSurface()) {
+  if (event.surface == m_dropdown->surfaceHandle()) {
     (void)m_dropdown->onPointerEvent(event);
     return true;
   }
@@ -38,8 +38,8 @@ bool DialogDropdown::pointer(const PointerEvent& event) {
   return false;
 }
 
-bool DialogDropdown::owns(const wl_surface* surface) const {
-  return isSelectDropdownOpen() && m_dropdown->wlSurface() == surface;
+bool DialogDropdown::owns(display::SurfaceHandle surface) const {
+  return isSelectDropdownOpen() && m_dropdown->surfaceHandle() == surface;
 }
 
 void DialogDropdown::reset() {
@@ -65,7 +65,7 @@ void DialogDropdown::openSelectDropdown(const DropdownRequest& request, Dropdown
     m_dialogLifetime = std::make_shared<int>(0);
   }
   m_dropdown->setParent(
-      dialog->xdgSurface(), dialog->wlSurface(), m_connection.outputForSurface(m_page.surface().wlSurface())
+      dialog->roleHandle(), dialog->surfaceHandle(), m_connection.outputForSurface(m_page.surface().surfaceHandle())
   );
   const std::weak_ptr<int> lifetime = m_dialogLifetime;
   m_dropdown->openSelectDropdown(

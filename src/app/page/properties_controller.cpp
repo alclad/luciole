@@ -6,7 +6,7 @@
 #include "browser/browser_controller.h"
 #include "browser/location_presentation.h"
 #include "browser/time_format.h"
-#include "clipboard/text_clipboard.h"
+#include "clipboard/app_clipboard.h"
 #include "config/settings.h"
 #include "core/ui_phase.h"
 #include "fs/file_query.h"

@@ -1,6 +1,6 @@
 #include "ui/controls/list_drag.h"
 
-#include "cursor-shape-v1-client-protocol.h"
+#include "display/protocol_constants.h"
 #include "render/scene/node.h"
 #include "ui/builders.h"
 #include "ui/controls/box.h"

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "display/native_window.h"
 #include "render/core/renderer.h"
 
 #include <cstdint>
@@ -7,8 +8,6 @@
 #include <memory>
 #include <optional>
 #include <utility>
-
-struct wl_surface;
 
 class RenderBackend;
 class RenderContext;
@@ -87,8 +86,8 @@ public:
   RenderTarget(const RenderTarget&) = delete;
   RenderTarget& operator=(const RenderTarget&) = delete;
 
-  void create(wl_surface* surface, RenderContext& context);
-  void create(wl_surface* surface, RenderBackend& backend);
+  void create(display::NativeWindow window, RenderContext& context);
+  void create(display::NativeWindow window, RenderBackend& backend);
   void resize(std::uint32_t bufferWidth, std::uint32_t bufferHeight);
   void destroy();
 

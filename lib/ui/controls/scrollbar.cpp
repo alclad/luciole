@@ -1,6 +1,6 @@
 #include "ui/controls/scrollbar.h"
 
-#include "cursor-shape-v1-client-protocol.h"
+#include "display/protocol_constants.h"
 #include "render/animation/animation.h"
 #include "render/animation/animation_manager.h"
 #include "render/core/render_styles.h"
@@ -12,7 +12,6 @@
 #include <algorithm>
 #include <linux/input-event-codes.h>
 #include <memory>
-#include <wayland-client-protocol.h>
 
 namespace {
 

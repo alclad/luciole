@@ -28,7 +28,7 @@ public:
   ~Subsurface() override;
 
   bool initialize() override;
-  bool initialize(wl_surface* parentSurface, wl_output* output);
+  bool initialize(display::SurfaceHandle parentSurface, display::OutputHandle output);
 
   void setPosition(std::int32_t x, std::int32_t y);
   void setStacking(SubsurfaceStacking stacking);
@@ -38,6 +38,6 @@ private:
 
   SubsurfaceConfig m_config;
   wl_surface* m_parentSurface = nullptr;
-  wl_output* m_output = nullptr;
+  display::OutputHandle m_output = nullptr;
   wl_subsurface* m_subsurface = nullptr;
 };

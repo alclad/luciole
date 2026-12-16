@@ -1,6 +1,6 @@
 #include "ui/controls/icon_picker.h"
 
-#include "cursor-shape-v1-client-protocol.h"
+#include "display/protocol_constants.h"
 #include "i18n/i18n.h"
 #include "system/icon_resolver.h"
 #include "thumbnails/file_icon_cache.h"

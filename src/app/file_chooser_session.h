@@ -25,7 +25,6 @@ class Select;
 class WaylandConnection;
 struct KeyboardEvent;
 struct PointerEvent;
-struct wl_output;
 
 namespace luciole {
   class WindowSurface;
@@ -95,7 +94,7 @@ private:
   std::shared_ptr<luciole::FileChooserCall> m_call;
   WaylandConnection& m_connection;
   SelectDropdownPopup m_dropdown;
-  wl_output* m_dropdownOutput = nullptr;
+  display::OutputHandle m_dropdownOutput = nullptr;
   BrowserPage* m_page = nullptr;
   luciole::WindowSurface* m_surface = nullptr;
   std::function<void()> m_close;

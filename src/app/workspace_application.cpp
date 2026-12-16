@@ -5,7 +5,7 @@
 #include "app/window_resize_border.h"
 #include "browser/location_presentation.h"
 #include "browser/tab_workspace.h"
-#include "clipboard/text_clipboard.h"
+#include "clipboard/app_clipboard.h"
 #include "config/settings.h"
 #include "config/state_store.h"
 #include "config/view_preference_writer.h"
@@ -79,7 +79,7 @@ namespace {
 
 WorkspaceApplication::WorkspaceApplication(
     WaylandConnection& connection, RenderContext& renderer, TextInputService& input,
-    luciole::WaylandTextClipboard& clipboard, luciole::BrowserSettings settings
+    luciole::AppClipboard& clipboard, luciole::BrowserSettings settings
 )
     : m_connection(connection), m_renderer(renderer), m_input(input), m_clipboard(clipboard),
       m_defaults(std::move(settings)), m_palette(m_defaults.colorScheme),
@@ -119,7 +119,7 @@ WorkspaceApplication::WorkspaceApplication(
     }
   });
   m_clipboard.setDropCallbacks(
-      [this](wl_surface* surface, float x, float y) {
+      [this](display::SurfaceHandle surface, float x, float y) {
         clearExternalDrops();
         const std::vector<luciole::Bookmark>* pins = nullptr;
         for (const auto& [id, page] : m_pages) {
@@ -129,7 +129,7 @@ WorkspaceApplication::WorkspaceApplication(
           }
         }
         for (const auto& [windowId, host] : m_hosts) {
-          if (host->closed || host->surface.wlSurface() != surface) {
+          if (host->closed || host->surface.surfaceHandle() != surface) {
             continue;
           }
           if (host->chooser) {
@@ -258,7 +258,7 @@ void WorkspaceApplication::open(const luciole::InstanceRequest& request) {
     // A bare launch only raises the window.
     auto& host = *m_hosts.at(existing);
     select(existing, m_model.windows().at(existing).selected);
-    m_connection.extension<luciole::DesktopIntegration>().activate(request.activationToken, host.surface.wlSurface());
+    m_connection.extension<luciole::DesktopIntegration>().activate(request.activationToken, host.surface.surfaceHandle());
     return;
   }
   const auto window = existing ? existing : newWindow();
@@ -292,7 +292,7 @@ void WorkspaceApplication::open(const luciole::InstanceRequest& request) {
   }
   select(window, first);
   if (existing) {
-    m_connection.extension<luciole::DesktopIntegration>().activate(request.activationToken, host.surface.wlSurface());
+    m_connection.extension<luciole::DesktopIntegration>().activate(request.activationToken, host.surface.surfaceHandle());
   } else {
     // The initial empty commit configures the toplevel. Wait for its first buffer before requesting focus.
     host.pendingActivationToken = request.activationToken;
@@ -334,7 +334,7 @@ void WorkspaceApplication::show(const luciole::FileManagerRequest& request) {
   if (first) {
     select(window, first);
     if (existing) {
-      m_connection.activateSurface(m_hosts.at(window)->surface.wlSurface());
+      m_connection.activateSurface(m_hosts.at(window)->surface.surfaceHandle());
     }
   }
 }
@@ -378,9 +378,9 @@ bool WorkspaceApplication::hasWindows() const {
   });
 }
 
-void WorkspaceApplication::focus(wl_surface* surface, bool entered) {
+void WorkspaceApplication::focus(display::SurfaceHandle surface, bool entered) {
   for (const auto& [id, host] : m_hosts) {
-    if (host->surface.wlSurface() != surface) {
+    if (host->surface.surfaceHandle() != surface) {
       continue;
     }
     const auto window = m_model.windows().find(id);
@@ -398,16 +398,16 @@ void WorkspaceApplication::focus(wl_surface* surface, bool entered) {
     }
     m_focused = id;
     if (!page || !page->popup()) {
-      host->dispatcher.setTextInputContext(host->surface.wlSurface(), &m_input);
+      host->dispatcher.setTextInputContext(host->surface.surfaceHandle(), &m_input);
     }
   }
 }
 
-void WorkspaceApplication::outputChanged(wl_output* output) {
+void WorkspaceApplication::outputChanged(display::OutputHandle output) {
   for (auto& [id, host] : m_hosts) {
     (void)id;
-    if (m_connection.outputForSurface(host->surface.wlSurface()) == output) {
-      host->surface.onSurfaceOutputEnter(host->surface.wlSurface(), output);
+    if (m_connection.outputForSurface(host->surface.surfaceHandle()) == output) {
+      host->surface.onSurfaceOutputEnter(host->surface.surfaceHandle(), output);
     }
   }
   for (auto& [id, page] : m_pages) {
@@ -737,7 +737,7 @@ void WorkspaceApplication::pointer(const PointerEvent& event) {
   Host* host = nullptr;
   for (auto& [id, value] : m_hosts) {
     (void)id;
-    if (value->surface.wlSurface() == event.surface) {
+    if (value->surface.surfaceHandle() == event.surface) {
       host = value.get();
       break;
     }
@@ -979,7 +979,7 @@ luciole::WindowId WorkspaceApplication::newWindow(std::unique_ptr<FileChooserSes
         luciole::startupFrameDone();
         if (!raw->pendingActivationToken.empty()) {
           m_connection.extension<luciole::DesktopIntegration>().activate(
-              std::exchange(raw->pendingActivationToken, {}), raw->surface.wlSurface()
+              std::exchange(raw->pendingActivationToken, {}), raw->surface.surfaceHandle()
           );
         }
         // Device rows follow the first frame instead of delaying it.
@@ -1004,7 +1004,7 @@ luciole::WindowId WorkspaceApplication::newWindow(std::unique_ptr<FileChooserSes
     syncHostVisibility(*raw);
     raw->surface.requestLayout();
   });
-  host->surface.setOutputChangedCallback([this, raw](wl_output* output) {
+  host->surface.setOutputChangedCallback([this, raw](display::OutputHandle output) {
     raw->visibleOnOutput = output != nullptr;
     syncHostVisibility(*raw);
   });
@@ -1028,7 +1028,7 @@ luciole::WindowId WorkspaceApplication::newWindow(std::unique_ptr<FileChooserSes
       )) {
     throw std::runtime_error("Cannot initialize a Luciole window.");
   }
-  host->dispatcher.setTextInputContext(host->surface.wlSurface(), &m_input);
+  host->dispatcher.setTextInputContext(host->surface.surfaceHandle(), &m_input);
   m_hosts.emplace(id, std::move(host));
   m_focused = id;
   return id;
@@ -1124,7 +1124,7 @@ luciole::TabId WorkspaceApplication::createPage(
       (void)m_model.focus(*window, page);
       m_pages.at(page)->reviewOperation(target, retry);
       m_hosts.at(*window)->surface.requestLayout();
-      m_connection.activateSurface(m_hosts.at(*window)->surface.wlSurface());
+      m_connection.activateSurface(m_hosts.at(*window)->surface.surfaceHandle());
     });
   });
   page->setPopupAvailable([this, id] {

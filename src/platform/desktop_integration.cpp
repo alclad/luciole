@@ -14,23 +14,31 @@
 #include <utility>
 #include <wayland-cursor.h>
 
+// Pin values mirrored by display/protocol_constants.h.
+static_assert(ZXDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE == 1);
+static_assert(ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE == 2);
+
 luciole::DesktopIntegration::DesktopIntegration(WaylandConnection& connection) : m_connection(connection) {}
 
 luciole::DesktopIntegration::~DesktopIntegration() = default;
 
 void luciole::DesktopIntegration::requestActivation(
-    wl_surface* source, std::uint32_t serial, const std::string& appId, std::function<void(std::string)> completed
+    display::SurfaceHandle source, std::uint32_t serial, const std::string& appId, std::function<void(std::string)> completed
 ) {
   if (m_activation) {
-    m_activation->request(source, m_connection.seat(), serial, appId, std::move(completed));
+    m_activation->request(wayland::toWlSurface(source), m_connection.seat(), serial, appId, std::move(completed));
   } else {
     completed({});
   }
 }
 
-void luciole::DesktopIntegration::activate(const std::string& token, wl_surface* surface) {
+void luciole::DesktopIntegration::activate(const std::string& token, display::SurfaceHandle surface) {
+  if (m_connection.isX11()) {
+    m_connection.activateSurface(surface);
+    return;
+  }
   if (m_activation) {
-    m_activation->activate(token, surface);
+    m_activation->activate(token, wayland::toWlSurface(surface));
   }
 }
 
@@ -129,7 +137,9 @@ void luciole::DesktopIntegration::pointer(const PointerEvent& event) {
   }
 }
 void luciole::DesktopIntegration::setCursorShape(std::uint32_t serial, std::uint32_t shape) {
-  if (m_shapeGlobal) {
+  // Non-Wayland backends have no wl_pointer/cursor-shape global; the connection's
+  // seat platform owns the cursor (X11 sets it on the window under the pointer).
+  if (m_shapeGlobal || m_connection.pointer() == nullptr) {
     m_connection.setCursorShape(serial, shape);
     return;
   }
@@ -230,7 +240,7 @@ struct luciole::WindowSurface::Parent {
       static_cast<Parent*>(data)->imported = nullptr;
     }};
     zxdg_imported_v2_add_listener(imported, &listener, this);
-    zxdg_imported_v2_set_parent_of(imported, surface->wlSurface());
+    zxdg_imported_v2_set_parent_of(imported, wayland::toWlSurface(surface->surfaceHandle()));
     if (modal && desktop.dialogManager()) {
       dialog = std::make_unique<ModalDialog>(display, xdg_wm_dialog_v1_get_xdg_dialog(desktop.dialogManager(), role));
     }
@@ -249,7 +259,8 @@ luciole::WindowSurface::WindowSurface(WaylandConnection& connection)
   m_parent->surface = this;
   auto& desktop = connection.extension<DesktopIntegration>();
   setRoleLifecycleCallbacks(
-      [state = m_decoration, parent = m_parent, &desktop, &connection](xdg_toplevel* role) {
+      [state = m_decoration, parent = m_parent, &desktop, &connection](display::RoleHandle roleHandle) {
+        auto* role = wayland::toXdgToplevel(roleHandle);
         if (auto* manager = desktop.decorationManager()) {
           state->role = zxdg_decoration_manager_v1_get_toplevel_decoration(manager, role);
           static const zxdg_toplevel_decoration_v1_listener listener{

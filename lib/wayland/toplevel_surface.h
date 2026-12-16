@@ -1,5 +1,8 @@
 #pragma once
 
+#include "display/role_config.h"
+#include "display/role_platform.h"
+#include "wayland/handle_cast.h"
 #include "wayland/surface.h"
 
 #include <cstdint>
@@ -7,19 +10,9 @@
 #include <memory>
 #include <string>
 
-struct wl_array;
-struct wl_output;
-struct xdg_surface;
 struct xdg_toplevel;
-
-struct ToplevelSurfaceConfig {
-  std::uint32_t width = 720;
-  std::uint32_t height = 480;
-  std::uint32_t minWidth = 0;
-  std::uint32_t minHeight = 0;
-  std::string title;
-  std::string appId;
-};
+class WaylandToplevelPlatform;
+class X11ToplevelPlatform;
 
 class ToplevelSurface : public Surface {
 public:
@@ -28,7 +21,7 @@ public:
 
   using Surface::initialize;
   bool initialize() override { return false; }
-  bool initialize(wl_output* output, const ToplevelSurfaceConfig& config);
+  bool initialize(display::OutputHandle output, const ToplevelSurfaceConfig& config);
 
   void setClosedCallback(std::function<void()> callback);
   void setMinSize(std::uint32_t minWidth, std::uint32_t minHeight);
@@ -46,32 +39,34 @@ public:
   // initial commit, destroying before the role is released (also after failed initialization).
   // Hook owners must outlive the surface; destroying must not throw. Applications own
   // attached extension objects and must release them from destroying, not destroy the role.
-  void setRoleLifecycleCallbacks(std::function<void(xdg_toplevel*)> created, std::function<void()> destroying);
-  xdg_toplevel* xdgToplevel() const noexcept { return m_toplevel; }
+  // The created hook receives the role object handle (xdg_toplevel* under Wayland).
+  void setRoleLifecycleCallbacks(std::function<void(display::RoleHandle)> created, std::function<void()> destroying);
+  xdg_toplevel* xdgToplevel() const noexcept;
   // Last state committed with xdg_surface.configure, visible to the configure callback.
   bool maximized() const noexcept { return m_maximized; }
   bool fullscreen() const noexcept { return m_fullscreen; }
   bool activated() const noexcept { return m_activated; }
   bool suspended() const noexcept { return m_suspended; }
 
-  xdg_surface* xdgSurface() const noexcept { return m_xdgSurface; }
+  display::RoleHandle roleHandle() const noexcept { return m_platform->roleHandle(); }
 
-  static void handleXdgSurfaceConfigure(void* data, xdg_surface* surface, std::uint32_t serial);
-  static void handleToplevelConfigure(
-      void* data, xdg_toplevel* toplevel, std::int32_t width, std::int32_t height, wl_array* states
+protected:
+  friend class WaylandToplevelPlatform;
+  friend class X11ToplevelPlatform;
+
+  // xdg_surface.configure, after the platform acked it: commit the pending state.
+  void applyRoleConfigure();
+  // xdg_toplevel.configure payload, parsed by the platform.
+  void setPendingToplevelConfigure(
+      std::int32_t width, std::int32_t height, bool maximized, bool fullscreen, bool activated, bool suspended
   );
-  static void handleToplevelClose(void* data, xdg_toplevel* toplevel);
-  static void
-  handleToplevelConfigureBounds(void* data, xdg_toplevel* toplevel, std::int32_t width, std::int32_t height);
-  static void handleToplevelWmCapabilities(void* data, xdg_toplevel* toplevel, wl_array* capabilities);
 
 private:
   void destroyRoleObjects();
 
-  xdg_surface* m_xdgSurface = nullptr;
-  xdg_toplevel* m_toplevel = nullptr;
+  std::unique_ptr<ToplevelPlatform> m_platform;
   std::function<void()> m_closedCallback;
-  std::function<void(xdg_toplevel*)> m_roleCreatedCallback;
+  std::function<void(display::RoleHandle)> m_roleCreatedCallback;
   std::function<void()> m_roleDestroyingCallback;
   std::shared_ptr<bool> m_alive = std::make_shared<bool>(true);
   std::uint32_t m_pendingWidth = 0;

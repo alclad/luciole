@@ -17,7 +17,7 @@
 
 namespace luciole {
   class BrowserController;
-  class WaylandTextClipboard;
+  class AppClipboard;
   class WindowSurface;
   struct BrowserSettings;
   struct DirectoryEntry;
@@ -97,7 +97,7 @@ public:
   virtual PageJobs& jobs() = 0;
   // Cancels a file or place drag in progress.
   virtual void cancelDrag() = 0;
-  virtual luciole::WaylandTextClipboard& clipboard() = 0;
+  virtual luciole::AppClipboard& clipboard() = 0;
   virtual luciole::WindowSurface& surface() = 0;
   // Input of the window the page is bound to; shared by every page and the tab strip on that surface.
   virtual InputDispatcher& dispatcher() = 0;

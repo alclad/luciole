@@ -120,6 +120,10 @@ _noctalia_ui_sources = files(
   'core/timer_manager.cpp',
   'core/ui_phase.cpp',
   'core/ui_strings.cpp',
+  'display/display_connection.cpp',
+  'display/popup_positioner.cpp',
+  'display/seat.cpp',
+  'display/xkb_keyboard.cpp',
   'i18n/i18n.cpp',
   'i18n/i18n_service.cpp',
   'i18n/language_tag.cpp',
@@ -213,9 +217,25 @@ _noctalia_ui_sources = files(
   'wayland/surface.cpp',
   'wayland/text_input_service.cpp',
   'wayland/toplevel_surface.cpp',
-  'wayland/wayland_connection.cpp',
-  'wayland/wayland_seat.cpp',
+  'wayland/wayland_display_backend.cpp',
+  'wayland/wayland_popup.cpp',
+  'wayland/wayland_seat_platform.cpp',
+  'wayland/wayland_surface_platform.cpp',
+  'wayland/wayland_toplevel.cpp',
 )
+
+# X11 backend (step 9): the consumer sets x11_enabled / x11_deps before subdir().
+# Self-contained consumers that do not set them build the Wayland-only library.
+if get_variable('x11_enabled', false)
+  _noctalia_ui_sources += files(
+    'x11/x11_display_backend.cpp',
+    'x11/x11_seat_platform.cpp',
+    'x11/x11_surface_platform.cpp',
+    'x11/x11_toplevel.cpp',
+    'x11/x11_popup.cpp',
+  )
+  _noctalia_ui_system_dependencies += get_variable('x11_deps', [])
+endif
 
 if get_option('b_sanitize') != 'none'
   _noctalia_ui_sources += files('core/lsan_suppressions.cpp')

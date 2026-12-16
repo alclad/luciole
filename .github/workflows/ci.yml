@@ -172,7 +172,7 @@ jobs:
               mkdir -p /usr/local/include/stb
               ln -s /usr/include/stb_image_resize2.h /usr/local/include/stb/stb_image_resize2.h
               meson setup build-musl --buildtype=debug \
-                -Dtests=enabled -Dnative_optimizations=false \
+                -Dtests=enabled -Dnative_optimizations=false -Dx11=disabled \
                 -Dbuild_revision="$BUILD_REVISION"
               meson compile -C build-musl luciole folder-totals-test disk-usage-test
               meson test -C build-musl --no-rebuild --print-errorlogs folder-totals disk-usage

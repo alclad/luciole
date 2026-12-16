@@ -3,6 +3,7 @@
 #include "platform/launch_activation.h"
 #include "platform/launch_context.h"
 #include "test_check.h"
+#include "wayland_compat.h"
 
 #include <algorithm>
 #include <chrono>
@@ -60,7 +61,9 @@ namespace {
                       wl_resource_set_implementation(peer.m_source, &surface, nullptr, nullptr);
                     },
                 .create_region = nullptr,
+#if LUCIOLE_WL_CORE_RELEASE
                 .release = nullptr
+#endif
             };
             wl_resource_set_implementation(resource, &impl, data, nullptr);
           }

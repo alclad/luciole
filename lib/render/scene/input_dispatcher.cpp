@@ -115,7 +115,8 @@ void InputDispatcher::setCursorShapeCallback(CursorShapeCallback callback) {
 }
 
 void InputDispatcher::setTextInputContext(
-    wl_surface* surface, TextInputService* service, bool keyboardFocusActivation, wl_surface* keyboardFocusParentSurface
+    display::SurfaceHandle surface, TextInputService* service, bool keyboardFocusActivation,
+    display::SurfaceHandle keyboardFocusParentSurface
 ) {
   if ((m_textInputSurface != surface || m_textInputService != service) && m_focusedArea != nullptr) {
     clearTextInputFocus(m_focusedArea);

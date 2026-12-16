@@ -14,7 +14,7 @@
 #include "config/settings.h"
 #include "config/view_preference_writer.h"
 #include "core/input/key_symbols.h"
-#include "cursor-shape-v1-client-protocol.h"
+#include "display/protocol_constants.h"
 #include "fs/directory_entries.h"
 #include "fs/drive_monitor.h"
 #include "fs/file_metadata.h"

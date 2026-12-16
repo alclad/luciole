@@ -5,7 +5,7 @@
 #include "core/input/key_modifiers.h"
 #include "core/input/key_symbols.h"
 #include "core/text_clipboard.h"
-#include "cursor-shape-v1-client-protocol.h"
+#include "display/protocol_constants.h"
 #include "render/animation/animation.h"
 #include "render/animation/animation_manager.h"
 #include "render/core/color.h"
@@ -31,7 +31,6 @@
 #include <numbers>
 #include <optional>
 #include <string>
-#include <wayland-client-protocol.h>
 
 namespace {
 

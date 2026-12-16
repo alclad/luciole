@@ -4,7 +4,7 @@
 #include "app/page/trash_controller.h"
 #include "browser/browser_controller.h"
 #include "browser/location_presentation.h"
-#include "clipboard/text_clipboard.h"
+#include "clipboard/app_clipboard.h"
 #include "config/keybinds.h"
 #include "config/settings.h"
 #include "core/deferred_call.h"

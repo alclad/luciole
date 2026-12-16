@@ -11,7 +11,6 @@
 #include <stdexcept>
 #include <unordered_map>
 #include <utility>
-#include <wayland-client.h>
 
 MainLoop::MainLoop(WaylandConnection& wayland, std::vector<PollSource*> sources, std::function<bool()> running)
     : m_wayland(wayland), m_sources(std::move(sources)), m_running(std::move(running)) {}
@@ -19,10 +18,9 @@ MainLoop::MainLoop(WaylandConnection& wayland, std::vector<PollSource*> sources,
 void MainLoop::run() {
   using Clock = std::chrono::steady_clock;
   std::unordered_map<PollSource*, Clock::time_point> deadlines;
-  auto* display = m_wayland.display();
   while (m_running()) {
-    if (wl_display_dispatch_pending(display) < 0) {
-      throw std::runtime_error("Wayland dispatch failed");
+    if (m_wayland.dispatchPending() < 0) {
+      throw std::runtime_error("display dispatch failed");
     }
     Surface::drainPendingFrameWork();
     Surface::drainPendingRenders();
@@ -30,7 +28,7 @@ void MainLoop::run() {
       break;
     }
 
-    std::vector<pollfd> fds{{.fd = wl_display_get_fd(display), .events = POLLIN, .revents = 0}};
+    std::vector<pollfd> fds{{.fd = m_wayland.displayFd(), .events = POLLIN, .revents = 0}};
     std::vector<std::size_t> starts;
     int timeout = -1;
     const auto now = Clock::now();
@@ -54,39 +52,39 @@ void MainLoop::run() {
       timeout = 0;
     }
 
-    // Every successful prepare_read is paired with read_events or cancel_read.
+    // Every successful prepareRead is paired with readEvents or cancelRead.
     // Noctalia's poll loop uses this ordering to avoid sleeping on queued events.
-    if (wl_display_prepare_read(display) != 0) {
+    if (m_wayland.prepareRead() != 0) {
       continue;
     }
-    if (wl_display_flush(display) < 0) {
+    if (m_wayland.flush() < 0) {
       if (errno == EAGAIN) {
         fds.front().events |= POLLOUT;
       } else {
-        wl_display_cancel_read(display);
-        throw std::runtime_error("Wayland flush failed");
+        m_wayland.cancelRead();
+        throw std::runtime_error("display flush failed");
       }
     }
     const int result = ::poll(fds.data(), fds.size(), timeout);
     if (result < 0) {
-      wl_display_cancel_read(display);
+      m_wayland.cancelRead();
       if (errno == EINTR) {
         continue;
       }
       throw std::runtime_error("event polling failed");
     }
     if ((fds.front().revents & POLLIN) != 0) {
-      if (wl_display_read_events(display) < 0) {
-        throw std::runtime_error("Wayland connection lost");
+      if (m_wayland.readEvents() < 0) {
+        throw std::runtime_error("display connection lost");
       }
     } else {
-      wl_display_cancel_read(display);
+      m_wayland.cancelRead();
     }
     if ((fds.front().revents & (POLLERR | POLLHUP | POLLNVAL)) != 0) {
-      throw std::runtime_error("Wayland connection closed");
+      throw std::runtime_error("display connection closed");
     }
-    if (wl_display_dispatch_pending(display) < 0) {
-      throw std::runtime_error("Wayland dispatch failed");
+    if (m_wayland.dispatchPending() < 0) {
+      throw std::runtime_error("display dispatch failed");
     }
     const auto dispatchedAt = Clock::now();
     for (std::size_t i = 0; i < m_sources.size(); ++i) {

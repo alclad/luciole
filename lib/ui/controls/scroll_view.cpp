@@ -16,7 +16,7 @@
 #include <linux/input-event-codes.h>
 #include <memory>
 #include <utility>
-#include <wayland-client-protocol.h>
+#include "display/protocol_constants.h"
 
 namespace {
 

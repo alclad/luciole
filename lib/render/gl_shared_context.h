@@ -6,6 +6,8 @@
 #include <utility>
 #include <vector>
 
+#include "display/native_window.h"
+
 struct wl_display;
 enum class RenderGraphicsResetStatus;
 
@@ -26,6 +28,7 @@ public:
   GlSharedContext(const GlSharedContext&) = delete;
   GlSharedContext& operator=(const GlSharedContext&) = delete;
 
+  void initialize(display::NativeDisplay display, bool createSharedContext = true);
   void initialize(wl_display* display, bool createSharedContext = true);
   void cleanup();
   void recreateRootContext();

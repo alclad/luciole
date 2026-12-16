@@ -4,7 +4,7 @@
 #include "app/page/active_popup.h"
 #include "app/page/page_context.h"
 #include "browser/browser_controller.h"
-#include "clipboard/text_clipboard.h"
+#include "clipboard/app_clipboard.h"
 #include "i18n/i18n.h"
 #include "operations/batch_rename_service.h"
 #include "platform/desktop_integration.h"

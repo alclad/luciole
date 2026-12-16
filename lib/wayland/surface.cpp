@@ -3,13 +3,13 @@
 #include "core/application_identity.h"
 #include "core/log.h"
 #include "core/ui_phase.h"
-#include "fractional-scale-v1-client-protocol.h"
 #include "render/animation/animation_manager.h"
 #include "render/render_context.h"
 #include "render/scene/node.h"
 #include "util/sys_utils.h"
-#include "viewporter-client-protocol.h"
+#include "wayland/handle_cast.h"
 #include "wayland/wayland_connection.h"
+#include "wayland/wayland_surface_platform.h"
 
 #include <algorithm>
 #include <cmath>
@@ -28,36 +28,6 @@ namespace {
   constexpr Logger kLog("surface");
   constexpr float kSlowSurfaceOperationDebugMs = 50.0F;
   constexpr float kSlowSurfaceOperationWarnMs = 1000.0F;
-
-  const wl_callback_listener kFrameListener = {
-      .done = &Surface::handleFrameDone,
-  };
-
-  void surfaceEnter(void* data, wl_surface* surface, wl_output* output) {
-    auto* self = static_cast<Surface*>(data);
-    self->onSurfaceOutputEnter(surface, output);
-  }
-
-  void surfaceLeave(void* data, wl_surface* surface, wl_output* output) {
-    auto* self = static_cast<Surface*>(data);
-    self->onSurfaceOutputLeave(surface, output);
-  }
-
-  const wl_surface_listener kSurfaceListener = {
-      .enter = surfaceEnter,
-      .leave = surfaceLeave,
-      .preferred_buffer_scale = nullptr,
-      .preferred_buffer_transform = nullptr,
-  };
-
-  void preferredFractionalScale(void* data, wp_fractional_scale_v1* /*fractionalScale*/, std::uint32_t scale) {
-    auto* self = static_cast<Surface*>(data);
-    self->onPreferredFractionalScale(scale);
-  }
-
-  const wp_fractional_scale_v1_listener kFractionalScaleListener = {
-      .preferred_scale = preferredFractionalScale,
-  };
 
   constexpr std::uint32_t kFractionalScaleDenominator = 120U;
 
@@ -148,7 +118,7 @@ namespace {
 
     kLog.debug(
         "blur-trace {} name={} self={} wl={} phase={} running={} logical={}x{} buffer={}x{} scale={:.3F}", event,
-        surfaceTraceName(surface), static_cast<const void*>(&surface), static_cast<const void*>(surface.wlSurface()),
+        surfaceTraceName(surface), static_cast<const void*>(&surface), static_cast<const void*>(surface.surfaceHandle()),
         uiPhaseName(currentUiPhase()), surface.isRunning(), surface.width(), surface.height(),
         surface.bufferWidthFor(surface.width()), surface.bufferHeightFor(surface.height()),
         surface.effectiveBufferScale()
@@ -174,7 +144,7 @@ namespace {
         "blur-trace {} name={} self={} wl={} phase={} logical={}x{} scale={:.3F} rects={} bounds={}:{}+{}x{} "
         "full_surface={} sample={}",
         event, surfaceTraceName(surface), static_cast<const void*>(&surface),
-        static_cast<const void*>(surface.wlSurface()), uiPhaseName(currentUiPhase()), surface.width(), surface.height(),
+        static_cast<const void*>(surface.surfaceHandle()), uiPhaseName(currentUiPhase()), surface.width(), surface.height(),
         surface.effectiveBufferScale(), rects.size(), bounds.x, bounds.y, bounds.width, bounds.height, fullSurface,
         rectListPreview(rects)
     );
@@ -287,8 +257,8 @@ namespace {
     }
   }
 
-  std::string outputLabelForSurface(const WaylandConnection& connection, wl_surface* surface) {
-    wl_output* wlOutput = connection.outputForSurface(surface);
+  std::string outputLabelForSurface(const WaylandConnection& connection, display::SurfaceHandle surface) {
+    display::OutputHandle wlOutput = connection.outputForSurface(surface);
     const WaylandOutput* output = connection.findOutputByWl(wlOutput);
     if (output == nullptr) {
       return "unknown";
@@ -314,10 +284,11 @@ namespace {
 } // namespace
 
 Surface::Surface(WaylandConnection& connection) : m_connection(connection) {
+  m_platform = connection.createSurfacePlatform(*this);
   m_renderTarget.setBeforePresent([this](std::uint32_t bufferWidth, std::uint32_t bufferHeight) {
-    applyViewportSource(bufferWidth, bufferHeight);
+    m_platform->applyViewportSource(bufferWidth, bufferHeight, m_width, m_height, effectiveScaleNumerator());
   });
-  m_renderTarget.setPresentFailed([this] { clearViewportSource(); });
+  m_renderTarget.setPresentFailed([this] { m_platform->clearViewportSource(); });
 }
 
 Surface::~Surface() {
@@ -334,7 +305,7 @@ void Surface::setDebugName(std::string name) { m_debugName = std::move(name); }
 
 std::uint32_t Surface::effectiveScaleNumerator() const noexcept {
   const auto integerNumerator = static_cast<std::uint32_t>(std::max(1, m_bufferScale)) * kFractionalScaleDenominator;
-  if (m_fractionalScale != nullptr && m_viewport != nullptr) {
+  if (m_platform->supportsFractionalScale()) {
     if (m_preferredScaleNumerator > 0) {
       return std::max(kFractionalScaleDenominator, m_preferredScaleNumerator);
     }
@@ -382,41 +353,31 @@ std::uint32_t Surface::bufferHeightFor(std::uint32_t logicalHeight) const noexce
   return scaledExtentForNumerator(logicalHeight, effectiveScaleNumerator());
 }
 
-void Surface::handleFrameDone(void* data, wl_callback* callback, std::uint32_t callbackData) {
-  auto* self = static_cast<Surface*>(data);
-  (void)callbackData;
-
-  if (callback != nullptr) {
-    wl_callback_destroy(callback);
-  }
-
-  self->m_frameCallback = nullptr;
-
+void Surface::frameDone() {
   float deltaMs = 0.0F;
   const auto now = std::chrono::steady_clock::now();
-  if (self->m_lastFrameAt.has_value()) {
-    deltaMs = std::chrono::duration<float, std::milli>(now - *self->m_lastFrameAt).count();
+  if (m_lastFrameAt.has_value()) {
+    deltaMs = std::chrono::duration<float, std::milli>(now - *m_lastFrameAt).count();
   }
-  self->m_lastFrameAt = now;
+  m_lastFrameAt = now;
 
-  const bool activeAnimations = self->m_animationManager != nullptr && self->m_animationManager->hasActive();
-  const bool runFrameTick = self->m_frameCallbackShouldTick || self->m_frameTickPending || activeAnimations;
-  self->m_frameCallbackShouldTick = false;
+  const bool activeAnimations = m_animationManager != nullptr && m_animationManager->hasActive();
+  const bool runFrameTick = m_frameCallbackShouldTick || m_frameTickPending || activeAnimations;
+  m_frameCallbackShouldTick = false;
 
-  const bool invalidated =
-      self->m_sceneRoot != nullptr && (self->m_sceneRoot->paintDirty() || self->m_sceneRoot->layoutDirty());
+  const bool invalidated = m_sceneRoot != nullptr && (m_sceneRoot->paintDirty() || m_sceneRoot->layoutDirty());
   const bool hasPendingWork =
-      runFrameTick || self->m_updateRequested || self->m_layoutRequested || self->m_redrawRequested || invalidated;
+      runFrameTick || m_updateRequested || m_layoutRequested || m_redrawRequested || invalidated;
   if (hasPendingWork) {
-    self->queueFrameWork(runFrameTick, deltaMs);
+    queueFrameWork(runFrameTick, deltaMs);
   }
 
   // Keep this last: a derived callback may schedule teardown of its owning surface.
-  self->onFrameCallbackDone();
+  onFrameCallbackDone();
 }
 
-void Surface::onSurfaceOutputEnter(wl_surface* surface, wl_output* output) {
-  if (surface != m_surface || output == nullptr) {
+void Surface::onSurfaceOutputEnter(display::SurfaceHandle surface, display::OutputHandle output) {
+  if (surface != m_platform->surfaceHandle() || output == nullptr) {
     return;
   }
   m_connection.notifySurfaceOutputEnter(surface, output);
@@ -432,28 +393,26 @@ void Surface::onSurfaceOutputEnter(wl_surface* surface, wl_output* output) {
   updateOutputScale(outputInfo->scale, static_cast<std::uint32_t>(std::max(1, outputInfo->configuredScaleNumerator)));
 }
 
-void Surface::onSurfaceOutputLeave(wl_surface* surface, wl_output* output) {
-  if (surface != m_surface || output == nullptr) {
+void Surface::onSurfaceOutputLeave(display::SurfaceHandle surface, display::OutputHandle output) {
+  if (surface != m_platform->surfaceHandle() || output == nullptr) {
     return;
   }
   m_connection.notifySurfaceOutputLeave(surface, output);
   if (m_outputChangedCallback) {
-    m_outputChangedCallback(m_connection.outputForSurface(m_surface));
+    m_outputChangedCallback(m_connection.outputForSurface(m_platform->surfaceHandle()));
   }
 }
 
-bool Surface::createWlSurface() {
-  m_surface = wl_compositor_create_surface(m_connection.compositor());
-  if (m_surface == nullptr) {
+bool Surface::createNativeSurface() {
+  if (!m_platform->create()) {
     return false;
   }
-  traceSurfaceEvent(*this, "create-wl-surface");
-  wl_surface_add_listener(m_surface, &kSurfaceListener, this);
-
-  initializeSurfaceScaleProtocol();
+  // Transitional cached pointer for role subclasses (removed in step 6).
+  m_surface = wayland::toWlSurface(m_platform->surfaceHandle());
+  traceSurfaceEvent(*this, "create-native-surface");
 
   if (m_renderContext != nullptr) {
-    m_renderTarget.create(m_surface, *m_renderContext);
+    m_renderTarget.create(m_platform->nativeWindow(), *m_renderContext);
     m_renderTarget.setContentScale(effectiveBufferScale());
   }
   return true;
@@ -467,7 +426,7 @@ void Surface::onConfigure(std::uint32_t width, std::uint32_t height) {
 
   const float resizeMs = elapsedMs([this] {
     m_renderTarget.setContentScale(effectiveBufferScale());
-    applySurfaceScaleState();
+    m_platform->applyScaleState(m_width, m_height, m_bufferScale);
     resizeRenderTarget();
   });
   logSlowSurfaceOperation(
@@ -532,15 +491,16 @@ void Surface::setSceneRoot(Node* root) {
 }
 
 void Surface::setRenderContext(RenderContext* ctx) {
-  if (m_renderContext == ctx && (ctx == nullptr || m_surface == nullptr || m_renderTarget.surfaceTarget() != nullptr)) {
+  if (m_renderContext == ctx
+      && (ctx == nullptr || m_platform->surfaceHandle() == nullptr || m_renderTarget.surfaceTarget() != nullptr)) {
     return;
   }
 
   m_renderContext = ctx;
   m_renderTarget.destroy();
 
-  if (m_surface != nullptr && m_renderContext != nullptr) {
-    m_renderTarget.create(m_surface, *m_renderContext);
+  if (m_platform->surfaceHandle() != nullptr && m_renderContext != nullptr) {
+    m_renderTarget.create(m_platform->nativeWindow(), *m_renderContext);
     m_renderTarget.setContentScale(effectiveBufferScale());
     resizeRenderTarget();
   }
@@ -554,105 +514,13 @@ void Surface::setOverlayNode(Node* node) {
   requestRedraw();
 }
 
-void Surface::initializeSurfaceScaleProtocol() {
-  if (m_surface == nullptr || !m_connection.hasFractionalScale()) {
-    return;
-  }
-
-  auto* viewporter = m_connection.viewporter();
-  auto* fractionalScaleManager = m_connection.fractionalScaleManager();
-  if (viewporter == nullptr || fractionalScaleManager == nullptr) {
-    return;
-  }
-
-  m_viewport = wp_viewporter_get_viewport(viewporter, m_surface);
-  m_fractionalScale = wp_fractional_scale_manager_v1_get_fractional_scale(fractionalScaleManager, m_surface);
-  if (m_fractionalScale != nullptr) {
-    wp_fractional_scale_v1_add_listener(m_fractionalScale, &kFractionalScaleListener, this);
-  }
-
-  // Fractional-scale-v1 requires wl_surface buffer scale to remain 1; viewport
-  // destination keeps the surface-local size equal to the role configure size.
-  wl_surface_set_buffer_scale(m_surface, 1);
-}
-
-void Surface::applySurfaceScaleState() {
-  if (m_surface == nullptr) {
-    return;
-  }
-
-  if (m_fractionalScale != nullptr && m_viewport != nullptr) {
-    wl_surface_set_buffer_scale(m_surface, 1);
-    if (m_width > 0 && m_height > 0) {
-      constexpr auto kMaxViewportExtent = static_cast<std::uint32_t>(std::numeric_limits<std::int32_t>::max());
-      if (m_width > kMaxViewportExtent || m_height > kMaxViewportExtent) {
-        kLog.warn("skipping viewport destination with out-of-range size {}x{}", m_width, m_height);
-      } else {
-        wp_viewport_set_destination(
-            m_viewport, static_cast<std::int32_t>(m_width), static_cast<std::int32_t>(m_height)
-        );
-      }
-    }
-    return;
-  }
-
-  wl_surface_set_buffer_scale(m_surface, std::max(1, m_bufferScale));
-}
-
-void Surface::applyViewportSource(std::uint32_t bufferWidth, std::uint32_t bufferHeight) {
-  // The source rect must fit the buffer it is committed with, so the backend sets it right before the swap, sized
-  // from that swap's actual buffer; any earlier commit (popup resize, frame callback) would apply it to the old one.
-  constexpr auto kMaxFixedExtent = static_cast<std::uint32_t>(std::numeric_limits<std::int32_t>::max() >> 8);
-  if (m_viewport == nullptr
-      || m_fractionalScale == nullptr
-      || m_width == 0
-      || m_height == 0
-      || bufferWidth == 0
-      || bufferHeight == 0
-      || bufferWidth > kMaxFixedExtent
-      || bufferHeight > kMaxFixedExtent) {
-    clearViewportSource();
-    return;
-  }
-  // Crop the ceiled buffer to the exact logical*scale extent so the compositor
-  // scales at a constant ratio across resizes instead of stretching the rounded buffer.
-  const double exactScale =
-      static_cast<double>(effectiveScaleNumerator()) / static_cast<double>(kFractionalScaleDenominator);
-  const auto maxSrcW = static_cast<double>(bufferWidth);
-  const auto maxSrcH = static_cast<double>(bufferHeight);
-  const wl_fixed_t srcW = std::clamp(
-      wl_fixed_from_double(std::min(static_cast<double>(m_width) * exactScale, maxSrcW)), wl_fixed_from_int(1),
-      wl_fixed_from_int(static_cast<int>(bufferWidth))
-  );
-  const wl_fixed_t srcH = std::clamp(
-      wl_fixed_from_double(std::min(static_cast<double>(m_height) * exactScale, maxSrcH)), wl_fixed_from_int(1),
-      wl_fixed_from_int(static_cast<int>(bufferHeight))
-  );
-  if (srcW == m_viewportSourceWidth && srcH == m_viewportSourceHeight) {
-    return;
-  }
-  m_viewportSourceWidth = srcW;
-  m_viewportSourceHeight = srcH;
-  wp_viewport_set_source(m_viewport, wl_fixed_from_int(0), wl_fixed_from_int(0), srcW, srcH);
-}
-
-void Surface::clearViewportSource() {
-  if (m_viewport == nullptr || (m_viewportSourceWidth == 0 && m_viewportSourceHeight == 0)) {
-    return;
-  }
-  m_viewportSourceWidth = 0;
-  m_viewportSourceHeight = 0;
-  const wl_fixed_t unset = wl_fixed_from_int(-1);
-  wp_viewport_set_source(m_viewport, unset, unset, unset, unset);
-}
-
 void Surface::resizeRenderTarget() {
   if (m_renderContext == nullptr || m_width == 0 || m_height == 0) {
     return;
   }
 
-  if (m_surface != nullptr && m_renderTarget.surfaceTarget() == nullptr) {
-    m_renderTarget.create(m_surface, *m_renderContext);
+  if (m_platform->surfaceHandle() != nullptr && m_renderTarget.surfaceTarget() == nullptr) {
+    m_renderTarget.create(m_platform->nativeWindow(), *m_renderContext);
   }
 
   const auto bufferWidth = bufferWidthFor(m_width);
@@ -676,7 +544,7 @@ void Surface::onPreferredFractionalScale(std::uint32_t numerator) {
   const float preferredScale = std::max(1.0F, static_cast<float>(numerator) / 120.0F);
   kLog.debug(
       "fractional scale preferred output={} surface={} scale={:.3F} raw={}/120 logical={}x{} buffer={}x{}",
-      outputLabelForSurface(m_connection, m_surface), static_cast<const void*>(m_surface), preferredScale, numerator,
+      outputLabelForSurface(m_connection, m_platform->surfaceHandle()), static_cast<const void*>(m_platform->surfaceHandle()), preferredScale, numerator,
       m_width, m_height, bufferWidthFor(m_width), bufferHeightFor(m_height)
   );
   // Seed target scale before first configure so the first frame is sharp.
@@ -690,7 +558,7 @@ void Surface::onPreferredFractionalScale(std::uint32_t numerator) {
 
 void Surface::onScaleChanged() {
   m_renderTarget.setContentScale(effectiveBufferScale());
-  applySurfaceScaleState();
+  m_platform->applyScaleState(m_width, m_height, m_bufferScale);
   resizeRenderTarget();
   requestLayout();
   requestRedraw();
@@ -699,43 +567,9 @@ void Surface::onScaleChanged() {
   }
 }
 
-void Surface::setInputRegion(const std::vector<InputRect>& rects) {
-  if (m_surface == nullptr) {
-    return;
-  }
+void Surface::setInputRegion(const std::vector<InputRect>& rects) { m_platform->setInputRegion(rects); }
 
-  wl_region* region = wl_compositor_create_region(m_connection.compositor());
-  if (region == nullptr) {
-    return;
-  }
-
-  for (const auto& r : rects) {
-    wl_region_add(region, r.x, r.y, r.width, r.height);
-  }
-
-  wl_surface_set_input_region(m_surface, region);
-  wl_region_destroy(region);
-}
-
-void Surface::setOpaque(bool opaque) {
-  if (m_surface == nullptr || m_opaque == opaque) {
-    return;
-  }
-  if (!opaque) {
-    wl_surface_set_opaque_region(m_surface, nullptr);
-    m_opaque = false;
-    return;
-  }
-  wl_region* region = wl_compositor_create_region(m_connection.compositor());
-  if (region == nullptr) {
-    return;
-  }
-  // The compositor clips the region to the surface, so it stays valid across resizes.
-  wl_region_add(region, 0, 0, std::numeric_limits<std::int32_t>::max(), std::numeric_limits<std::int32_t>::max());
-  wl_surface_set_opaque_region(m_surface, region);
-  wl_region_destroy(region);
-  m_opaque = true;
-}
+void Surface::setOpaque(bool opaque) { m_platform->setOpaque(opaque); }
 
 void Surface::traceEvent(std::string_view event) const { traceSurfaceEvent(*this, event); }
 
@@ -1174,7 +1008,7 @@ void Surface::requestUpdate() {
 }
 
 void Surface::discardPendingFrameCallback() {
-  if (m_frameCallback == nullptr) {
+  if (!m_platform->hasPendingFrame()) {
     return;
   }
 
@@ -1182,8 +1016,7 @@ void Surface::discardPendingFrameCallback() {
   // Queued frame work and pending update/layout/redraw state remain untouched.
   m_nextFrameCallbackShouldTick = m_nextFrameCallbackShouldTick || m_frameCallbackShouldTick;
   m_frameCallbackShouldTick = false;
-  wl_callback_destroy(m_frameCallback);
-  m_frameCallback = nullptr;
+  m_platform->discardPendingFrame();
 }
 
 void Surface::requestUpdateOnly() {
@@ -1218,7 +1051,7 @@ void Surface::requestFrameTick() {
     deltaMs = std::chrono::duration<float, std::milli>(now - *m_lastFrameAt).count();
   }
 
-  if (m_frameCallback != nullptr || m_inFrameHandler || m_inPrepareFrame) {
+  if (m_platform->hasPendingFrame() || m_inFrameHandler || m_inPrepareFrame) {
     // Defer to handleFrameDone / the next drain, but keep the tick intent so
     // coalesced spectrum callbacks are not lost while a frame is in flight.
     m_frameTickPending = true;
@@ -1240,7 +1073,7 @@ void Surface::renderNow() {
 }
 
 void Surface::render() {
-  if (m_surface == nullptr || m_renderContext == nullptr || !m_renderTarget.isReady()) {
+  if (m_platform->surfaceHandle() == nullptr || m_renderContext == nullptr || !m_renderTarget.isReady()) {
     return;
   }
   if (m_firstFrameGate && !m_firstFrameGate()) {
@@ -1257,6 +1090,7 @@ void Surface::render() {
   traceSurfaceEvent(*this, "render-begin");
   const float renderMs =
       elapsedMs([this] { m_renderContext->renderScene(m_renderTarget, m_sceneRoot, m_overlayNode); });
+  m_platform->presented();
   traceSurfaceEvent(*this, "render-end");
   recordSurfaceProfileEvent(*this, SurfaceProfileEvent::Render, renderMs);
   logSlowSurfaceOperation(
@@ -1312,7 +1146,7 @@ bool Surface::holdFirstFrameForPendingContent() {
 }
 
 void Surface::requestFrame() {
-  if (m_frameCallback != nullptr) {
+  if (m_platform->hasPendingFrame()) {
     m_frameCallbackShouldTick = m_frameCallbackShouldTick || m_nextFrameCallbackShouldTick;
     m_nextFrameCallbackShouldTick = false;
     return;
@@ -1322,41 +1156,18 @@ void Surface::requestFrame() {
   m_frameCallbackShouldTick = m_nextFrameCallbackShouldTick || activeAnimations;
   m_nextFrameCallbackShouldTick = false;
 
-  m_frameCallback = wl_surface_frame(m_surface);
-  if (m_frameCallback != nullptr) {
-    wl_callback_add_listener(m_frameCallback, &kFrameListener, this);
-  }
+  m_platform->requestFrame();
 }
 
 void Surface::destroySurface() {
   cancelQueuedFrameWork();
   cancelQueuedRender();
 
-  if (m_frameCallback != nullptr) {
-    wl_callback_destroy(m_frameCallback);
-    m_frameCallback = nullptr;
-  }
-
+  m_platform->discardPendingFrame();
   m_renderTarget.destroy();
-
-  if (m_fractionalScale != nullptr) {
-    wp_fractional_scale_v1_destroy(m_fractionalScale);
-    m_fractionalScale = nullptr;
-  }
+  m_platform->destroy();
+  m_surface = nullptr;
   m_preferredScaleNumerator = 0;
-
-  if (m_viewport != nullptr) {
-    wp_viewport_destroy(m_viewport);
-    m_viewport = nullptr;
-    m_viewportSourceWidth = 0;
-    m_viewportSourceHeight = 0;
-  }
-
-  if (m_surface != nullptr) {
-    wl_surface_destroy(m_surface);
-    m_surface = nullptr;
-    m_opaque = false;
-  }
 
   m_running = false;
   m_configured = false;
@@ -1388,7 +1199,7 @@ void Surface::preparePendingFrame() {
 void Surface::kickFrameLoop() {
   if (!m_running
       || !m_configured
-      || m_frameCallback != nullptr
+      || m_platform->hasPendingFrame()
       || m_inFrameHandler
       || m_inPrepareFrame
       || m_frameWorkQueued) {
@@ -1436,7 +1247,7 @@ void Surface::cancelQueuedFrameWork() {
 void Surface::processQueuedFrameWork() {
   m_frameWorkQueued = false;
   recordSurfaceProfileEvent(*this, SurfaceProfileEvent::ProcessFrameWork);
-  if (m_surface == nullptr || !m_configured) {
+  if (m_platform->surfaceHandle() == nullptr || !m_configured) {
     m_frameTickPending = false;
     m_pendingFrameDeltaMs = 0.0F;
     return;
@@ -1497,15 +1308,15 @@ void Surface::queueRenderIfNeeded() {
 }
 
 void Surface::continueAnimationFrameLoop() {
-  if (m_surface == nullptr || m_frameCallback != nullptr) {
+  if (m_platform->surfaceHandle() == nullptr || m_platform->hasPendingFrame()) {
     return;
   }
 
   // A frame callback becomes active on commit. With no changed pixels, commit
   // only the callback state and retain the current buffer instead of repainting it.
   requestFrame();
-  if (m_frameCallback != nullptr) {
-    wl_surface_commit(m_surface);
+  if (m_platform->hasPendingFrame()) {
+    m_platform->commitState();
   }
 }
 
@@ -1530,7 +1341,7 @@ void Surface::cancelQueuedRender() {
 void Surface::renderQueuedFrame() {
   m_renderQueued = false;
   recordSurfaceProfileEvent(*this, SurfaceProfileEvent::ProcessQueuedRender);
-  if (m_surface == nullptr || !m_configured) {
+  if (m_platform->surfaceHandle() == nullptr || !m_configured) {
     return;
   }
 
@@ -1545,7 +1356,7 @@ bool Surface::ensureRenderTargetReady() {
   if (m_renderContext == nullptr) {
     return true;
   }
-  if (m_surface == nullptr || m_width == 0 || m_height == 0) {
+  if (m_platform->surfaceHandle() == nullptr || m_width == 0 || m_height == 0) {
     return false;
   }
 

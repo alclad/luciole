@@ -1,5 +1,6 @@
 #pragma once
 
+#include "display/native_window.h"
 #include "render/backend/render_extension.h"
 #include "render/core/color.h"
 #include "render/core/mat3.h"
@@ -17,7 +18,6 @@
 class GlSharedContext;
 class RenderTarget;
 class TextureManager;
-struct wl_surface;
 
 class RenderFramebuffer {
 public:
@@ -127,7 +127,7 @@ public:
   // Tear down a lost context without attempting to preserve its invalid GL objects.
   virtual void abandonAfterGraphicsReset() noexcept = 0;
 
-  [[nodiscard]] virtual std::unique_ptr<RenderSurfaceTarget> createSurfaceTarget(wl_surface* surface) = 0;
+  [[nodiscard]] virtual std::unique_ptr<RenderSurfaceTarget> createSurfaceTarget(display::NativeWindow window) = 0;
   [[nodiscard]] virtual std::unique_ptr<RenderFramebuffer>
   createFramebuffer(std::uint32_t width, std::uint32_t height) = 0;
   virtual void bindFramebuffer(const RenderFramebuffer& framebuffer) = 0;

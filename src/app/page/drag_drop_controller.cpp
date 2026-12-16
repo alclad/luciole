@@ -10,7 +10,7 @@
 #include "browser/miller_columns.h"
 #include "browser/places.h"
 #include "config/settings.h"
-#include "cursor-shape-v1-client-protocol.h"
+#include "display/protocol_constants.h"
 #include "operations/trash_item.h"
 #include "platform/desktop_integration.h"
 #include "render/animation/animation_manager.h"
@@ -673,7 +673,7 @@ void DragDropController::startFileDrag(const std::vector<luciole::EntryId>& ids)
   const std::weak_ptr<int> lifetime = m_lifetime;
   const auto cursorSerial = m_connection.extension<luciole::DesktopIntegration>().pointerEnterSerial();
   m_systemDrag = m_page.clipboard().startDrag(
-      std::move(payload), m_page.surface().wlSurface(), m_fileDragSerial,
+      std::move(payload), m_page.surface().surfaceHandle(), m_fileDragSerial,
       m_dragArtwork && m_dragArtwork->pixels ? &*m_dragArtwork->pixels : nullptr,
       [this, lifetime] {
         if (!lifetime.expired()) {
@@ -722,7 +722,7 @@ bool DragDropController::startDeferredDrag(
   const std::weak_ptr<int> lifetime = m_lifetime;
   const auto cursorSerial = m_connection.extension<luciole::DesktopIntegration>().pointerEnterSerial();
   m_systemDrag = m_page.clipboard().startDeferredDrag(
-      std::move(request), m_page.surface().wlSurface(), m_fileDragSerial,
+      std::move(request), m_page.surface().surfaceHandle(), m_fileDragSerial,
       artwork && artwork->pixels ? &*artwork->pixels : nullptr,
       [this, lifetime] {
         if (!lifetime.expired()) {

@@ -11,8 +11,6 @@
 #include <vector>
 
 struct KeyboardEvent;
-struct wl_output;
-struct wl_surface;
 class AnimationManager;
 class Flex;
 class PageContext;
@@ -44,9 +42,9 @@ public:
 
   // BrowserPage::closePopup(): closes the submenu and forgets the rows.
   void menuClosed();
-  bool owns(const wl_surface* surface) const;
+  bool owns(display::SurfaceHandle surface) const;
   InputDispatcher& dispatcher() { return m_dispatcher; }
-  void outputChanged(wl_output* output);
+  void outputChanged(display::OutputHandle output);
   // Handles keys while a submenu is open; false when none is.
   bool key(const KeyboardEvent& event);
   // Pointer activity on the submenu keeps it open.

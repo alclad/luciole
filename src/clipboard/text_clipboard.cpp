@@ -1,5 +1,7 @@
 #include "clipboard/text_clipboard.h"
 
+#include "wayland/handle_cast.h"
+
 #include "fs/gio_interop.h"
 #include "fs/location.h"
 #include "i18n/i18n.h"
@@ -247,7 +249,7 @@ struct luciole::WaylandTextClipboard::State : std::enable_shared_from_this<State
   std::optional<std::string> text;
   std::optional<FilePayload> files;
   std::function<void()> changed;
-  std::function<FileDropTarget(wl_surface*, float, float)> hover;
+  std::function<FileDropTarget(display::SurfaceHandle, float, float)> hover;
   std::function<void()> leave;
   FileDropTarget target;
   wl_surface* dragSurface = nullptr;
@@ -486,7 +488,7 @@ struct luciole::WaylandTextClipboard::State : std::enable_shared_from_this<State
     return source;
   }
   bool beginDrag(
-      Source value, wl_surface* origin, std::uint32_t pressSerial, const LoadedImageFile* image,
+      Source value, display::SurfaceHandle origin, std::uint32_t pressSerial, const LoadedImageFile* image,
       std::optional<DragAction> forcedAction
   ) {
     if (!device
@@ -509,7 +511,7 @@ struct luciole::WaylandTextClipboard::State : std::enable_shared_from_this<State
             | WL_DATA_DEVICE_MANAGER_DND_ACTION_MOVE
             | WL_DATA_DEVICE_MANAGER_DND_ACTION_ASK;
     wl_data_source_set_actions(outgoing, actions);
-    wl_data_device_start_drag(device, outgoing, origin, iconSurface, pressSerial);
+    wl_data_device_start_drag(device, outgoing, wayland::toWlSurface(origin), iconSurface, pressSerial);
     if (iconSurface) {
       sources.at(outgoing).icon->commit();
     }
@@ -591,7 +593,7 @@ struct luciole::WaylandTextClipboard::State : std::enable_shared_from_this<State
         && offer.types.contains(std::string(kExtractionServiceMime))
         && offer.types.contains(std::string(kExtractionPathMime));
     if ((files || extraction) && hover) {
-      target = hover(dragSurface, dragX, dragY);
+      target = hover(wayland::toSurfaceHandle(dragSurface), dragX, dragY);
     }
     if (extraction) {
       if (!target.extract || target.copyOnly) {
@@ -1086,7 +1088,7 @@ void luciole::WaylandTextClipboard::setChangedCallback(std::function<void()> cal
   m_state->changed = std::move(callback);
 }
 bool luciole::WaylandTextClipboard::startDrag(
-    FilePayload payload, wl_surface* origin, std::uint32_t pressSerial, const LoadedImageFile* image,
+    FilePayload payload, display::SurfaceHandle origin, std::uint32_t pressSerial, const LoadedImageFile* image,
     std::function<void()> finished, std::optional<DragAction> forcedAction,
     std::function<void(std::optional<DragAction>)> actionChanged
 ) {
@@ -1104,7 +1106,7 @@ bool luciole::WaylandTextClipboard::startDrag(
   );
 }
 bool luciole::WaylandTextClipboard::startDeferredDrag(
-    DeferredFileDrag request, wl_surface* origin, std::uint32_t pressSerial, const LoadedImageFile* image,
+    DeferredFileDrag request, display::SurfaceHandle origin, std::uint32_t pressSerial, const LoadedImageFile* image,
     std::function<void()> finished, std::function<void(std::optional<DragAction>)> actionChanged,
     std::function<void(bool)> retired
 ) {
@@ -1147,7 +1149,7 @@ const luciole::FilePayload* luciole::WaylandTextClipboard::dragFiles() const {
   return nullptr;
 }
 void luciole::WaylandTextClipboard::setDropCallbacks(
-    std::function<FileDropTarget(wl_surface*, float, float)> hover, std::function<void()> leave
+    std::function<FileDropTarget(display::SurfaceHandle, float, float)> hover, std::function<void()> leave
 ) {
   m_state->hover = std::move(hover);
   m_state->leave = std::move(leave);

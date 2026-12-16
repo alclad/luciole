@@ -21,14 +21,14 @@ SelectDropdownPopup::SelectDropdownPopup(WaylandConnection& wayland, RenderConte
 
 SelectDropdownPopup::~SelectDropdownPopup() = default;
 
-void SelectDropdownPopup::setParent(PopupParentAttach attach, wl_surface* parentWlSurface, wl_output* output) {
+void SelectDropdownPopup::setParent(PopupParentAttach attach, display::SurfaceHandle parentWlSurface, display::OutputHandle output) {
   m_parentAttach = std::move(attach);
   m_parentXdgSurface = nullptr;
   m_parentWlSurface = parentWlSurface;
   m_parentOutput = output;
 }
 
-void SelectDropdownPopup::setParent(xdg_surface* xdgSurface, wl_surface* parentWlSurface, wl_output* output) {
+void SelectDropdownPopup::setParent(display::RoleHandle xdgSurface, display::SurfaceHandle parentWlSurface, display::OutputHandle output) {
   m_parentAttach = nullptr;
   m_parentXdgSurface = xdgSurface;
   m_parentWlSurface = parentWlSurface;
@@ -122,9 +122,9 @@ bool SelectDropdownPopup::onPointerEvent(const PointerEvent& event) { return m_p
 
 void SelectDropdownPopup::onKeyboardEvent(const KeyboardEvent& event) { m_popup.onKeyboardEvent(event); }
 
-wl_surface* SelectDropdownPopup::wlSurface() const noexcept { return m_popup.wlSurface(); }
+display::SurfaceHandle SelectDropdownPopup::surfaceHandle() const noexcept { return m_popup.surfaceHandle(); }
 
-xdg_surface* SelectDropdownPopup::xdgSurface() const noexcept { return m_popup.xdgSurface(); }
+display::RoleHandle SelectDropdownPopup::roleHandle() const noexcept { return m_popup.roleHandle(); }
 
 std::uint32_t SelectDropdownPopup::popupWidth() const noexcept { return m_popup.width(); }
 

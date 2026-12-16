@@ -2,7 +2,7 @@
 
 #include "core/input/key_modifiers.h"
 #include "core/text_clipboard.h"
-#include "cursor-shape-v1-client-protocol.h"
+#include "display/protocol_constants.h"
 #include "render/backend/render_backend.h"
 #include "render/scene/custom_draw_node.h"
 #include "ui/controls/input.h"

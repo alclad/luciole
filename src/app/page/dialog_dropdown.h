@@ -1,12 +1,12 @@
 #pragma once
 
+#include "display/handles.h"
 #include "ui/controls/select_popup_context.h"
 
 #include <memory>
 
 struct KeyboardEvent;
 struct PointerEvent;
-struct wl_surface;
 class PageContext;
 class RenderContext;
 class SelectDropdownPopup;
@@ -24,7 +24,7 @@ public:
   // Feeds the open dropdown; a press elsewhere only closes it. False when the event is not the dropdown's.
   bool pointer(const PointerEvent& event);
   // True when `surface` is the open dropdown's popup.
-  bool owns(const wl_surface* surface) const;
+  bool owns(display::SurfaceHandle surface) const;
   // Dialog close: drops the dropdown before its parent popup, and the callbacks of the closed dialog.
   void reset();
 

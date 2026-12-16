@@ -11,9 +11,6 @@ class RenderContext;
 class WaylandConnection;
 struct KeyboardEvent;
 struct PointerEvent;
-struct wl_output;
-struct wl_surface;
-struct xdg_surface;
 
 // A Select's dropdown is a context menu: this adapter maps DropdownRequest onto the shared
 // ContextMenuPopup / ContextMenuControl stack so rows, scrolling, and keyboard navigation have a
@@ -23,8 +20,8 @@ public:
   SelectDropdownPopup(WaylandConnection& wayland, RenderContext& renderContext);
   ~SelectDropdownPopup() override;
 
-  void setParent(PopupParentAttach attach, wl_surface* parentWlSurface, wl_output* output);
-  void setParent(xdg_surface* xdgSurface, wl_surface* parentWlSurface, wl_output* output);
+  void setParent(PopupParentAttach attach, display::SurfaceHandle parentSurface, display::OutputHandle output);
+  void setParent(display::RoleHandle parentRole, display::SurfaceHandle parentSurface, display::OutputHandle output);
   void setShadowConfig(const ShadowStyle& shadow);
   // Text size multiplier for dropdowns opened after this call; nullopt follows the RenderContext.
   void setTextScale(std::optional<float> scale);
@@ -36,16 +33,16 @@ public:
   bool onPointerEvent(const PointerEvent& event);
   void onKeyboardEvent(const KeyboardEvent& event);
 
-  wl_surface* wlSurface() const noexcept;
-  xdg_surface* xdgSurface() const noexcept;
+  display::SurfaceHandle surfaceHandle() const noexcept;
+  display::RoleHandle roleHandle() const noexcept;
   std::uint32_t popupWidth() const noexcept;
   std::uint32_t popupHeight() const noexcept;
 
 private:
   ContextMenuPopup m_popup;
   PopupParentAttach m_parentAttach;
-  xdg_surface* m_parentXdgSurface = nullptr;
-  wl_surface* m_parentWlSurface = nullptr;
-  wl_output* m_parentOutput = nullptr;
+  display::RoleHandle m_parentXdgSurface = nullptr;
+  display::SurfaceHandle m_parentWlSurface = nullptr;
+  display::OutputHandle m_parentOutput = nullptr;
   std::optional<float> m_textScale;
 };

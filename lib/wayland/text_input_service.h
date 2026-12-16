@@ -1,5 +1,6 @@
 #pragma once
 
+#include "display/handles.h"
 #include "ui/text_input_client.h"
 
 #include <cstdint>
@@ -7,7 +8,6 @@
 #include <string>
 
 struct wl_seat;
-struct wl_surface;
 struct zwp_text_input_manager_v3;
 struct zwp_text_input_v3;
 
@@ -25,17 +25,17 @@ public:
   bool isAvailable() const noexcept;
 
   void setFocusedClient(
-      wl_surface* surface, TextInputClient* client, bool acceptKeyboardFocusActivation = false,
-      wl_surface* keyboardFocusParentSurface = nullptr
+      display::SurfaceHandle surface, TextInputClient* client, bool acceptKeyboardFocusActivation = false,
+      display::SurfaceHandle keyboardFocusParentSurface = nullptr
   );
   void clearFocusedClient(TextInputClient* client);
   // Only inside an edit callback: the caller forwards that edit to a different client on this surface.
-  bool transferFocusedClient(wl_surface* surface, TextInputClient* from, TextInputClient* to);
+  bool transferFocusedClient(display::SurfaceHandle surface, TextInputClient* from, TextInputClient* to);
   void notifyClientStateChanged(TextInputClient* client, TextInputChangeCause cause);
-  void onKeyboardFocusSurface(wl_surface* surface, bool entered);
+  void onKeyboardFocusSurface(display::SurfaceHandle surface, bool entered);
 
-  void handleEnter(wl_surface* surface);
-  void handleLeave(wl_surface* surface);
+  void handleEnter(display::SurfaceHandle surface);
+  void handleLeave(display::SurfaceHandle surface);
   void handlePreeditString(const char* text, std::int32_t cursorBegin, std::int32_t cursorEnd);
   void handleCommitString(const char* text);
   void handleDeleteSurroundingText(std::uint32_t beforeLength, std::uint32_t afterLength);
@@ -69,10 +69,10 @@ private:
   zwp_text_input_manager_v3* m_manager = nullptr;
   wl_seat* m_seat = nullptr;
   zwp_text_input_v3* m_textInput = nullptr;
-  wl_surface* m_enteredSurface = nullptr;
-  wl_surface* m_keyboardFocusSurface = nullptr;
-  wl_surface* m_keyboardFocusParentSurface = nullptr;
-  wl_surface* m_activeSurface = nullptr;
+  display::SurfaceHandle m_enteredSurface = nullptr;
+  display::SurfaceHandle m_keyboardFocusSurface = nullptr;
+  display::SurfaceHandle m_keyboardFocusParentSurface = nullptr;
+  display::SurfaceHandle m_activeSurface = nullptr;
   TextInputClient* m_activeClient = nullptr;
   bool m_activeAcceptsKeyboardFocusActivation = false;
   TextInputEdit m_pendingEdit;

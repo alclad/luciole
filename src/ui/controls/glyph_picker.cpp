@@ -1,6 +1,6 @@
 #include "ui/controls/glyph_picker.h"
 
-#include "cursor-shape-v1-client-protocol.h"
+#include "display/protocol_constants.h"
 #include "i18n/i18n.h"
 #include "render/text/glyph_registry.h"
 #include "ui/builders.h"

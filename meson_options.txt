@@ -2,3 +2,4 @@ option('tests', type: 'feature', value: 'auto', description: 'Build tests (auto:
 option('native_optimizations', type: 'boolean', value: false, description: 'Optimize for the build machine CPU')
 option('build_revision', type: 'string', value: 'unknown', description: 'Build revision (unknown: git describe of the checkout)')
 option('benchmarks', type: 'boolean', value: false, description: 'Build the headless benchmark drivers in tools/bench')
+option('x11', type: 'feature', value: 'auto', description: 'X11/Xorg display backend (auto: enabled when the xcb dependencies are found)')

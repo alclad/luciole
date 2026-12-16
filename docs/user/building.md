@@ -65,6 +65,10 @@ sudo just install release
 
 This installs under `/usr/local`. Run `just configure release /usr` before building to choose another prefix. To uninstall, run `sudo ninja -C build-release uninstall` from the same checkout.
 
+### X11 backend
+
+Luciole runs on Wayland or X11. The backend is auto-selected at runtime (`WAYLAND_DISPLAY` → Wayland, otherwise `DISPLAY` → X11); force it with `luciole --backend=x11` or `LUCIOLE_BACKEND=x11`. X11 support is compiled when the `x11` meson feature finds the xcb libraries (`xcb`, `xcb-randr`, `xcb-xfixes`, `xcb-cursor`, `xcb-shape`, `xcb-xkb`, `xcb-icccm`, `xkbcommon-x11`); it is `auto` by default. To build a Wayland-only binary without those packages, configure with `-Dx11=disabled` (e.g. `meson setup build-release -Dx11=disabled`). On Debian/Ubuntu the X11 development packages are `libxcb-randr0-dev libxcb-xfixes0-dev libxcb-cursor-dev libxcb-shape0-dev libxcb-xkb-dev libxcb-icccm4-dev libxkbcommon-x11-dev`.
+
 ## Development builds
 
 Inside the source directory, `just run release` builds and starts Luciole with the source tree's assets, without installing. Do not reuse that asset override in an installed launcher.

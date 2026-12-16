@@ -2,7 +2,7 @@
 
 #include "core/input/key_modifiers.h"
 #include "core/input/key_symbols.h"
-#include "cursor-shape-v1-client-protocol.h"
+#include "display/protocol_constants.h"
 #include "fs/location.h"
 #include "i18n/i18n.h"
 #include "render/scene/input_dispatcher.h"

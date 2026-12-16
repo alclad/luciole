@@ -7,7 +7,7 @@
 #include "browser/path_completion.h"
 #include "browser/selection_tools.h"
 #include "browser/tab_workspace.h"
-#include "clipboard/text_clipboard.h"
+#include "clipboard/app_clipboard.h"
 #include "config/keybinds.h"
 #include "config/settings.h"
 #include "config/view_preference_writer.h"
@@ -102,7 +102,7 @@ namespace {
 
 BrowserPage::BrowserPage(
     WaylandConnection& connection, RenderContext& renderer, TextInputService& textInput,
-    const luciole::BrowserSettings& settings, luciole::WaylandTextClipboard& clipboard, luciole::WindowSurface& surface,
+    const luciole::BrowserSettings& settings, luciole::AppClipboard& clipboard, luciole::WindowSurface& surface,
     InputDispatcher& dispatcher, AnimationManager& animations, luciole::PinService& pins, luciole::DriveMonitor& drives,
     luciole::FileIconCache& icons, luciole::ThumbnailService& thumbnails, luciole::ViewPreferenceWriter& preferences,
     luciole::FolderViewService* folderViews, luciole::RecentFiles& recentFiles, OperationHub& hub, luciole::TabId id
@@ -188,7 +188,7 @@ BrowserPage::BrowserPage(
   });
   m_launcher.setActivationProvider([this](const std::string& appId, luciole::FileLauncher::ActivationReply reply) {
     m_connection.extension<luciole::DesktopIntegration>().requestActivation(
-        m_surface->wlSurface(), m_connection.lastInputSerial(), appId, std::move(reply)
+        m_surface->surfaceHandle(), m_connection.lastInputSerial(), appId, std::move(reply)
     );
   });
   m_launcher.setChangedCallback([this](const std::string& error) {
@@ -765,7 +765,7 @@ void BrowserPage::windowFocusChanged(bool entered) {
     // this leave is often their own; the compositor dismisses them when focus really moves to another client.
     return;
   }
-  m_popupDispatcher.setTextInputContext(m_popupSurface->wlSurface(), &m_textInput, true, m_surface->wlSurface());
+  m_popupDispatcher.setTextInputContext(m_popupSurface->surfaceHandle(), &m_textInput, true, m_surface->surfaceHandle());
 }
 
 void BrowserPage::windowVisibilityChanged(bool visible) {
@@ -800,8 +800,8 @@ void BrowserPage::setForeignDrop(
   m_dragDrop.setForeignDrop(std::move(callback));
 }
 
-bool BrowserPage::popupOwns(wl_surface* surface) const {
-  return (m_popupSurface && m_popupSurface->wlSurface() == surface)
+bool BrowserPage::popupOwns(display::SurfaceHandle surface) const {
+  return (m_popupSurface && m_popupSurface->surfaceHandle() == surface)
       || m_submenus.owns(surface)
       || m_dialogDropdown.owns(surface);
 }
@@ -1038,12 +1038,12 @@ std::optional<std::pair<luciole::Location, LayoutRect>> BrowserPage::foreignTarg
   return m_dragDrop.foreignTarget(x, y);
 }
 
-void BrowserPage::outputChanged(wl_output* output) {
-  if (m_connection.outputForSurface(m_surface->wlSurface()) == output) {
-    m_surface->onSurfaceOutputEnter(m_surface->wlSurface(), output);
+void BrowserPage::outputChanged(display::OutputHandle output) {
+  if (m_connection.outputForSurface(m_surface->surfaceHandle()) == output) {
+    m_surface->onSurfaceOutputEnter(m_surface->surfaceHandle(), output);
   }
-  if (m_popupSurface != nullptr && m_connection.outputForSurface(m_popupSurface->wlSurface()) == output) {
-    m_popupSurface->onSurfaceOutputEnter(m_popupSurface->wlSurface(), output);
+  if (m_popupSurface != nullptr && m_connection.outputForSurface(m_popupSurface->surfaceHandle()) == output) {
+    m_popupSurface->onSurfaceOutputEnter(m_popupSurface->surfaceHandle(), output);
   }
   m_submenus.outputChanged(output);
 }
@@ -1054,7 +1054,7 @@ void BrowserPage::pointer(const PointerEvent& event) {
   }
   if (m_popupSurface != nullptr && event.type == PointerEvent::Type::Button && event.pressed) {
     const bool inPopup = m_submenus.owns(event.surface)
-        || (event.surface == m_popupSurface->wlSurface()
+        || (event.surface == m_popupSurface->surfaceHandle()
             && event.sx >= 0
             && event.sy >= 0
             && event.sx < m_popupSurface->width()
@@ -1069,20 +1069,20 @@ void BrowserPage::pointer(const PointerEvent& event) {
     }
     // A grabbing menu ends when its window is activated mid-click, so only dialogs ask for focus.
     if (m_popupDismiss != PopupDismiss::OutsideClick
-        && m_connection.lastKeyboardSurface() != m_surface->wlSurface()
+        && m_connection.lastKeyboardSurface() != m_surface->surfaceHandle()
         && !popupOwns(m_connection.lastKeyboardSurface())) {
       const std::weak_ptr<int> lifetime = m_lifetime;
       m_connection.extension<luciole::DesktopIntegration>().requestActivation(
           event.surface, event.serial, {}, [this, lifetime](const std::string& token) {
             if (!lifetime.expired() && m_surface != nullptr && !token.empty()) {
-              m_connection.extension<luciole::DesktopIntegration>().activate(token, m_surface->wlSurface());
+              m_connection.extension<luciole::DesktopIntegration>().activate(token, m_surface->surfaceHandle());
             }
           }
       );
     }
   }
-  auto* input = event.surface == m_surface->wlSurface()                           ? &dispatcher()
-      : m_popupSurface != nullptr && event.surface == m_popupSurface->wlSurface() ? &m_popupDispatcher
+  auto* input = event.surface == m_surface->surfaceHandle()                           ? &dispatcher()
+      : m_popupSurface != nullptr && event.surface == m_popupSurface->surfaceHandle() ? &m_popupDispatcher
       : m_submenus.owns(event.surface)                                            ? &m_submenus.dispatcher()
                                                                                   : nullptr;
   if (input == nullptr) {
@@ -3667,7 +3667,7 @@ void BrowserPage::closePopup() {
   syncPolling();
   m_popupSurface.reset();
   m_popupDismiss = PopupDismiss::OutsideClick;
-  dispatcher().setTextInputContext(m_surface->wlSurface(), &m_textInput);
+  dispatcher().setTextInputContext(m_surface->surfaceHandle(), &m_textInput);
   m_surface->requestLayout();
 }
 
@@ -3684,13 +3684,13 @@ ContextMenuControl* BrowserPage::contextMenu() { return m_menuController.menu();
 std::uint32_t BrowserPage::popupSerial() { return m_popupSerial != 0 ? m_popupSerial : m_connection.lastInputSerial(); }
 
 float BrowserPage::popupMaxHeight() const {
-  const auto* output = m_connection.findOutputByWl(m_connection.outputForSurface(m_surface->wlSurface()));
+  const auto* output = m_connection.findOutputByWl(m_connection.outputForSurface(m_surface->surfaceHandle()));
   const auto height = output != nullptr && output->hasUsableGeometry() ? output->effectiveLogicalHeight()
                                                                        : static_cast<std::int32_t>(m_surface->height());
   return std::max(120.0F, static_cast<float>(height) - 32.0F);
 }
 
-luciole::WaylandTextClipboard& BrowserPage::clipboard() { return m_clipboard; }
+luciole::AppClipboard& BrowserPage::clipboard() { return m_clipboard; }
 
 luciole::WindowSurface& BrowserPage::surface() { return *m_surface; }
 
@@ -3974,11 +3974,11 @@ void BrowserPage::openPopup(
   config.serial = m_popupSerial != 0 ? m_popupSerial : m_connection.lastInputSerial();
   config.grab = dismiss == PopupDismiss::OutsideClick;
   if (!m_popupSurface->initializeAsChild(
-          m_surface->xdgSurface(), m_connection.outputForSurface(m_surface->wlSurface()), config
+          m_surface->roleHandle(), m_connection.outputForSurface(m_surface->surfaceHandle()), config
       )) {
     closePopup();
   } else {
-    m_popupDispatcher.setTextInputContext(m_popupSurface->wlSurface(), &m_textInput, true, m_surface->wlSurface());
+    m_popupDispatcher.setTextInputContext(m_popupSurface->surfaceHandle(), &m_textInput, true, m_surface->surfaceHandle());
   }
 }
 
