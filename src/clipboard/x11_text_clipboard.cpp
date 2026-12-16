@@ -15,7 +15,10 @@
 #include <chrono>
 #include <cstdint>
 #include <cstdlib>
+#include <deque>
+#include <functional>
 #include <limits>
+#include <memory>
 #include <string_view>
 #include <utility>
 
@@ -105,10 +108,22 @@ struct luciole::X11TextClipboard::State {
     xcb_atom_t kdeCut = XCB_ATOM_NONE;
     xcb_atom_t selectionProperty = XCB_ATOM_NONE;
   };
+  enum class ReadKind { Targets, Text, Raw };
+  struct PendingRead {
+    ReadKind kind = ReadKind::Text;
+    std::vector<xcb_atom_t> targets;
+    bool decodeText = false;
+    bool autoCacheText = false;
+    std::size_t maxBytes = kTextLimit;
+    Callback callback;
+  };
   struct Read {
     bool active = false;
     bool incr = false;
-    bool autoCache = false;
+    ReadKind kind = ReadKind::Text;
+    bool decodeText = false;
+    bool autoCacheText = false;
+    std::size_t maxBytes = kTextLimit;
     std::size_t targetIndex = 0;
     std::vector<xcb_atom_t> targets;
     xcb_atom_t property = XCB_ATOM_NONE;
@@ -142,12 +157,16 @@ struct luciole::X11TextClipboard::State {
   std::optional<std::string> m_gnomeFiles;
   std::string m_kdeCut;
   std::optional<std::string> m_text;
+  std::optional<std::vector<xcb_atom_t>> m_externalTargets;
+  bool m_externalTargetsKnown = false;
+  std::vector<std::function<void(bool)>> m_targetWaiters;
 
   std::uint64_t m_epoch = 0;
   std::optional<std::uint64_t> m_moving;
   std::function<void()> m_changed;
 
   Read m_read;
+  std::deque<PendingRead> m_readQueue;
   std::vector<Outgoing> m_outgoing;
 
   bool initialize();
@@ -169,7 +188,17 @@ struct luciole::X11TextClipboard::State {
   xcb_window_t queryOwner();
 
   std::vector<Callback> abortRead();
-  void startRead(bool autoCache);
+  void failCallbacks(std::vector<Callback>& callbacks);
+  void enqueueRead(PendingRead request);
+  void pumpReadQueue();
+  void startReadJob(PendingRead request);
+  void requestTextRead(bool autoCache, Callback callback = {});
+  bool pendingTextRead() const;
+  void ensureExternalTargets(std::function<void(bool)> waiter = {});
+  void refreshExternalSelection();
+  bool hasExternalTarget(xcb_atom_t atom) const;
+  bool externalHasTextTarget() const;
+  void requestExternalFiles(std::function<void(std::optional<ClipboardFiles>)> callback);
   void sendConvertRequest();
   void tryNextTarget();
   void readProperty();
@@ -296,6 +325,10 @@ bool luciole::X11TextClipboard::State::initialize() {
 
 void luciole::X11TextClipboard::State::destroy() {
   m_read = Read{};
+  m_readQueue.clear();
+  m_targetWaiters.clear();
+  m_externalTargets.reset();
+  m_externalTargetsKnown = false;
   m_outgoing.clear();
   if (m_connection == nullptr) {
     return;
@@ -338,6 +371,8 @@ xcb_window_t luciole::X11TextClipboard::State::queryOwner() {
 void luciole::X11TextClipboard::State::claimOwnership() {
   m_ownsSelection = true;
   m_externalOwner = 0;
+  m_externalTargets.reset();
+  m_externalTargetsKnown = false;
   m_selectionTimestamp = 0;
   xcb_set_selection_owner(m_connection, m_window, m_atoms.clipboard, XCB_CURRENT_TIME);
   xcb_flush(m_connection);
@@ -346,6 +381,8 @@ void luciole::X11TextClipboard::State::claimOwnership() {
 void luciole::X11TextClipboard::State::releaseOwnership() {
   m_ownsSelection = false;
   m_externalOwner = 0;
+  m_externalTargets.reset();
+  m_externalTargetsKnown = false;
   m_selectionTimestamp = 0;
   xcb_set_selection_owner(m_connection, XCB_NONE, m_atoms.clipboard, XCB_CURRENT_TIME);
   xcb_flush(m_connection);
@@ -368,8 +405,8 @@ void luciole::X11TextClipboard::State::applyOwner(xcb_window_t owner, bool force
     return;
   }
   if (!force && owner == m_externalOwner && !m_ownsSelection) {
-    if (owner != 0 && !m_text && !m_read.active) {
-      startRead(true);
+    if (owner != 0) {
+      refreshExternalSelection();
     }
     return;
   }
@@ -378,47 +415,287 @@ void luciole::X11TextClipboard::State::applyOwner(xcb_window_t owner, bool force
   m_ownsSelection = false;
   clearOwnedContent();
   m_externalOwner = owner;
+  m_externalTargets.reset();
+  m_externalTargetsKnown = false;
   ++m_epoch;
   m_moving.reset();
 
-  for (auto& callback : waiting) {
-    callback(std::nullopt);
-  }
+  failCallbacks(waiting);
   notifyChanged();
 
-  if (m_connection != nullptr && !m_ownsSelection && m_externalOwner == owner && owner != 0 && !m_read.active) {
-    startRead(true);
+  if (m_connection != nullptr && !m_ownsSelection && m_externalOwner == owner && owner != 0) {
+    refreshExternalSelection();
   }
 }
 
 std::vector<Callback> luciole::X11TextClipboard::State::abortRead() {
-  auto callbacks = std::move(m_read.callbacks);
-  m_read = Read{};
+  std::vector<Callback> callbacks;
+  if (m_read.active) {
+    for (auto& callback : m_read.callbacks) {
+      callbacks.push_back(std::move(callback));
+    }
+    m_read = Read{};
+  }
+  for (auto& request : m_readQueue) {
+    if (request.callback) {
+      callbacks.push_back(std::move(request.callback));
+    }
+  }
+  m_readQueue.clear();
   return callbacks;
 }
 
-void luciole::X11TextClipboard::State::startRead(bool autoCache) {
-  if (m_read.active || m_connection == nullptr || m_ownsSelection || m_externalOwner == 0
-      || m_externalOwner == m_window) {
-    return;
-  }
-  m_read = Read{};
-  m_read.active = true;
-  m_read.autoCache = autoCache;
-  m_read.deadline = std::chrono::steady_clock::now() + kReadTimeout;
-  const std::array<xcb_atom_t, 4> chain = {
-      m_atoms.utf8String, m_atoms.textPlainUtf8, XCB_ATOM_STRING, m_atoms.textPlain,
-  };
-  for (const xcb_atom_t atom : chain) {
-    if (atom != XCB_ATOM_NONE && std::find(m_read.targets.begin(), m_read.targets.end(), atom) == m_read.targets.end()) {
-      m_read.targets.push_back(atom);
+void luciole::X11TextClipboard::State::failCallbacks(std::vector<Callback>& callbacks) {
+  for (auto& callback : callbacks) {
+    if (callback) {
+      callback(std::nullopt);
     }
   }
+  auto waiters = std::exchange(m_targetWaiters, {});
+  for (auto& waiter : waiters) {
+    if (waiter) {
+      waiter(false);
+    }
+  }
+}
+
+void luciole::X11TextClipboard::State::enqueueRead(PendingRead request) {
+  m_readQueue.push_back(std::move(request));
+  pumpReadQueue();
+}
+
+void luciole::X11TextClipboard::State::pumpReadQueue() {
+  if (m_read.active || m_readQueue.empty()) {
+    return;
+  }
+  PendingRead request = std::move(m_readQueue.front());
+  m_readQueue.pop_front();
+  startReadJob(std::move(request));
+}
+
+void luciole::X11TextClipboard::State::startReadJob(PendingRead request) {
+  m_read = Read{};
+  m_read.active = true;
+  m_read.kind = request.kind;
+  m_read.decodeText = request.decodeText;
+  m_read.autoCacheText = request.autoCacheText;
+  m_read.maxBytes = request.maxBytes;
+  m_read.targets = std::move(request.targets);
+  if (request.callback) {
+    m_read.callbacks.push_back(std::move(request.callback));
+  }
+  m_read.deadline = std::chrono::steady_clock::now() + kReadTimeout;
   if (m_read.targets.empty()) {
     completeRead(std::nullopt);
     return;
   }
   sendConvertRequest();
+}
+
+bool luciole::X11TextClipboard::State::hasExternalTarget(const xcb_atom_t atom) const {
+  return atom != XCB_ATOM_NONE && m_externalTargetsKnown && m_externalTargets
+      && std::ranges::contains(*m_externalTargets, atom);
+}
+
+bool luciole::X11TextClipboard::State::externalHasTextTarget() const {
+  return hasExternalTarget(m_atoms.utf8String) || hasExternalTarget(m_atoms.textPlainUtf8)
+      || hasExternalTarget(m_atoms.textPlain) || hasExternalTarget(m_atoms.text)
+      || hasExternalTarget(XCB_ATOM_STRING);
+}
+
+void luciole::X11TextClipboard::State::requestTextRead(bool autoCache, Callback callback) {
+  if (m_connection == nullptr || m_ownsSelection || m_externalOwner == 0 || m_externalOwner == m_window) {
+    if (callback) {
+      callback(std::nullopt);
+    }
+    return;
+  }
+  if (m_read.active && m_read.kind == ReadKind::Text && m_read.decodeText) {
+    if (autoCache) {
+      m_read.autoCacheText = true;
+    }
+    if (callback) {
+      m_read.callbacks.push_back(std::move(callback));
+    }
+    return;
+  }
+  PendingRead request;
+  request.kind = ReadKind::Text;
+  request.decodeText = true;
+  request.autoCacheText = autoCache;
+  request.maxBytes = kTextLimit;
+  const std::array<xcb_atom_t, 4> chain = {
+      m_atoms.utf8String, m_atoms.textPlainUtf8, XCB_ATOM_STRING, m_atoms.textPlain,
+  };
+  for (const xcb_atom_t atom : chain) {
+    if (atom != XCB_ATOM_NONE && std::find(request.targets.begin(), request.targets.end(), atom) == request.targets.end()) {
+      request.targets.push_back(atom);
+    }
+  }
+  request.callback = std::move(callback);
+  if (request.targets.empty()) {
+    if (request.callback) {
+      request.callback(std::nullopt);
+    }
+    return;
+  }
+  enqueueRead(std::move(request));
+}
+
+bool luciole::X11TextClipboard::State::pendingTextRead() const {
+  if (m_read.active && m_read.kind == ReadKind::Text) {
+    return true;
+  }
+  return std::ranges::any_of(
+      m_readQueue, [](const PendingRead& request) { return request.kind == ReadKind::Text; }
+  );
+}
+
+void luciole::X11TextClipboard::State::ensureExternalTargets(std::function<void(bool)> waiter) {
+  if (m_connection == nullptr || m_atoms.targets == XCB_ATOM_NONE || m_ownsSelection || m_externalOwner == 0
+      || m_externalOwner == m_window) {
+    if (waiter) {
+      waiter(false);
+    }
+    return;
+  }
+  if (m_externalTargetsKnown) {
+    if (waiter) {
+      waiter(true);
+    }
+    return;
+  }
+  const bool pending = (m_read.active && m_read.kind == ReadKind::Targets)
+      || std::ranges::any_of(
+          m_readQueue, [](const PendingRead& request) { return request.kind == ReadKind::Targets; }
+      );
+  if (waiter) {
+    m_targetWaiters.push_back(std::move(waiter));
+  }
+  if (pending) {
+    return;
+  }
+  PendingRead request;
+  request.kind = ReadKind::Targets;
+  request.targets = {m_atoms.targets};
+  request.callback = [this](std::optional<std::string> bytes) {
+    const bool ok = bytes.has_value();
+    if (!ok) {
+      m_externalTargets.reset();
+      m_externalTargetsKnown = false;
+    }
+    auto waiters = std::exchange(m_targetWaiters, {});
+    for (auto& targetWaiter : waiters) {
+      if (targetWaiter) {
+        targetWaiter(ok);
+      }
+    }
+    if (ok) {
+      notifyChanged();
+    }
+  };
+  enqueueRead(std::move(request));
+}
+
+void luciole::X11TextClipboard::State::refreshExternalSelection() {
+  if (m_connection == nullptr || m_ownsSelection || m_externalOwner == 0) {
+    return;
+  }
+  ensureExternalTargets([this](bool ok) {
+    if (m_connection == nullptr || m_ownsSelection || m_externalOwner == 0) {
+      return;
+    }
+    if (ok && !externalHasTextTarget()) {
+      return;
+    }
+    if (!m_text && !pendingTextRead()) {
+      requestTextRead(true, {});
+    }
+  });
+}
+
+void luciole::X11TextClipboard::State::requestExternalFiles(
+    std::function<void(std::optional<ClipboardFiles>)> callback
+) {
+  const std::uint64_t revision = m_epoch;
+  ensureExternalTargets(
+      [this, revision, callback = std::move(callback)](bool ok) mutable {
+        if (!callback) {
+          return;
+        }
+        if (!ok || m_connection == nullptr || m_ownsSelection || m_externalOwner == 0 || m_epoch != revision) {
+          callback(std::nullopt);
+          return;
+        }
+        const bool gnome = hasExternalTarget(m_atoms.gnomeFiles);
+        const bool kde = !gnome && hasExternalTarget(m_atoms.kdeCut);
+        const bool uri = hasExternalTarget(m_atoms.uriList);
+        if (!gnome && !uri) {
+          callback(std::nullopt);
+          return;
+        }
+        struct ReadFiles {
+          std::optional<FilePayload> payload;
+          bool dataDone = false;
+          bool flagDone = false;
+          bool useKdeFlag = false;
+          bool invalid = false;
+          std::string flag;
+          std::function<void(std::optional<ClipboardFiles>)> callback;
+        };
+        auto read = std::make_shared<ReadFiles>();
+        read->callback = std::move(callback);
+        read->flagDone = !kde;
+        read->useKdeFlag = kde;
+        const auto finish = [this, read, revision] {
+          if (!read->dataDone || !read->flagDone || !read->callback) {
+            return;
+          }
+          auto done = std::exchange(read->callback, {});
+          if (m_ownsSelection || m_externalOwner == 0 || m_epoch != revision || read->invalid || !read->payload) {
+            done(std::nullopt);
+            return;
+          }
+          if (read->useKdeFlag && read->flag == "1") {
+            read->payload->cut = true;
+          }
+          done(ClipboardFiles{std::move(*read->payload), revision});
+        };
+        const std::string_view mime = gnome ? kGnomeFilesMime : kUriListMime;
+        PendingRead dataRequest;
+        dataRequest.kind = ReadKind::Raw;
+        dataRequest.targets = {gnome ? m_atoms.gnomeFiles : m_atoms.uriList};
+        dataRequest.decodeText = false;
+        dataRequest.maxBytes = kFilePayloadLimit;
+        dataRequest.callback = [read, finish, mime](std::optional<std::string> bytes) {
+          if (bytes) {
+            if (auto payload = parseFilePayload(mime, *bytes)) {
+              read->payload = std::move(*payload);
+            }
+          }
+          read->dataDone = true;
+          finish();
+        };
+        enqueueRead(std::move(dataRequest));
+        if (kde) {
+          PendingRead flagRequest;
+          flagRequest.kind = ReadKind::Raw;
+          flagRequest.targets = {m_atoms.kdeCut};
+          flagRequest.decodeText = false;
+          flagRequest.maxBytes = 64;
+          flagRequest.callback = [read, finish](std::optional<std::string> bytes) {
+            if (!bytes || (*bytes != "0" && *bytes != "1")) {
+              read->invalid = true;
+            } else {
+              read->flag = std::move(*bytes);
+            }
+            read->flagDone = true;
+            finish();
+          };
+          enqueueRead(std::move(flagRequest));
+        }
+      }
+  );
 }
 
 void luciole::X11TextClipboard::State::sendConvertRequest() {
@@ -477,12 +754,33 @@ void luciole::X11TextClipboard::State::readProperty() {
     free(reply);
     return;
   }
+  if (m_read.kind == ReadKind::Targets) {
+    if (type != XCB_ATOM_ATOM || format != 32 || length < 0) {
+      free(reply);
+      tryNextTarget();
+      return;
+    }
+    const auto* value = static_cast<const xcb_atom_t*>(xcb_get_property_value(reply));
+    const int count = length / static_cast<int>(sizeof(xcb_atom_t));
+    std::vector<xcb_atom_t> atoms;
+    atoms.reserve(static_cast<std::size_t>(count));
+    for (int i = 0; i < count; ++i) {
+      if (value[i] != XCB_ATOM_NONE) {
+        atoms.push_back(value[i]);
+      }
+    }
+    free(reply);
+    m_externalTargets = std::move(atoms);
+    m_externalTargetsKnown = true;
+    completeRead(std::optional<std::string>{std::string{}});
+    return;
+  }
   if (type == XCB_ATOM_NONE || format != 8) {
     free(reply);
     tryNextTarget();
     return;
   }
-  if (bytesAfter || length < 0 || static_cast<std::size_t>(length) > kTextLimit) {
+  if (bytesAfter || length < 0 || static_cast<std::size_t>(length) > m_read.maxBytes) {
     free(reply);
     completeRead(std::nullopt);
     return;
@@ -491,6 +789,10 @@ void luciole::X11TextClipboard::State::readProperty() {
       reinterpret_cast<const char*>(xcb_get_property_value(reply)), static_cast<std::size_t>(length)
   );
   free(reply);
+  if (!m_read.decodeText) {
+    completeRead(std::move(bytes));
+    return;
+  }
   auto decoded = decodeClipboardText(bytes, type, m_atoms.text);
   if (!decoded) {
     tryNextTarget();
@@ -521,12 +823,17 @@ void luciole::X11TextClipboard::State::handleIncrChunk() {
   }
   if (length == 0) {
     free(reply);
+    std::string bytes = std::move(m_read.data);
+    if (!m_read.decodeText) {
+      completeRead(std::move(bytes));
+      return;
+    }
     const xcb_atom_t dataType = m_read.dataType != XCB_ATOM_NONE ? m_read.dataType : static_cast<xcb_atom_t>(XCB_ATOM_STRING);
-    auto decoded = decodeClipboardText(m_read.data, dataType, m_atoms.text);
+    auto decoded = decodeClipboardText(bytes, dataType, m_atoms.text);
     completeRead(std::move(decoded));
     return;
   }
-  if (m_read.data.size() + static_cast<std::size_t>(length) > kTextLimit) {
+  if (m_read.data.size() + static_cast<std::size_t>(length) > m_read.maxBytes) {
     free(reply);
     completeRead(std::nullopt);
     return;
@@ -545,16 +852,22 @@ void luciole::X11TextClipboard::State::completeRead(std::optional<std::string> v
     return;
   }
   auto callbacks = std::move(m_read.callbacks);
-  const bool autoCache = m_read.autoCache;
+  const bool textRead = m_read.kind == ReadKind::Text;
+  const bool autoCache = m_read.autoCacheText;
   m_read = Read{};
-  if (value) {
-    m_text = *value;
-  } else if (autoCache) {
-    m_text.reset();
+  if (textRead) {
+    if (value) {
+      m_text = *value;
+    } else if (autoCache) {
+      m_text.reset();
+    }
   }
   for (auto& callback : callbacks) {
-    callback(value);
+    if (callback) {
+      callback(value);
+    }
   }
+  pumpReadQueue();
 }
 
 void luciole::X11TextClipboard::State::sendNotify(const xcb_selection_request_event_t* request, xcb_atom_t property) {
@@ -878,9 +1191,7 @@ void luciole::X11TextClipboard::State::publishText(std::string text) {
   ++m_epoch;
   m_moving.reset();
   claimOwnership();
-  for (auto& callback : waiting) {
-    callback(std::nullopt);
-  }
+  failCallbacks(waiting);
   notifyChanged();
 }
 
@@ -897,9 +1208,7 @@ void luciole::X11TextClipboard::State::publishFiles(
   ++m_epoch;
   m_moving.reset();
   claimOwnership();
-  for (auto& callback : waiting) {
-    callback(std::nullopt);
-  }
+  failCallbacks(waiting);
   notifyChanged();
 }
 
@@ -955,14 +1264,11 @@ void luciole::X11TextClipboard::requestClipboardText(std::function<void(std::opt
     callback(std::nullopt);
     return;
   }
-  if (!state.m_read.active && state.m_text) {
+  if (!state.m_read.active && state.m_readQueue.empty() && state.m_text) {
     callback(state.m_text);
     return;
   }
-  state.m_read.callbacks.push_back(std::move(callback));
-  if (!state.m_read.active) {
-    state.startRead(false);
-  }
+  state.requestTextRead(false, std::move(callback));
 }
 
 bool luciole::X11TextClipboard::setFiles(FilePayload payload) {
@@ -988,10 +1294,20 @@ bool luciole::X11TextClipboard::setFiles(FilePayload payload) {
 }
 
 bool luciole::X11TextClipboard::hasFiles() const {
-  if (!m_state || !m_state->m_files || m_state->m_files->locations.empty()) {
+  if (!m_state) {
     return false;
   }
-  return !(m_state->m_moving && *m_state->m_moving == m_state->m_epoch);
+  const auto& state = *m_state;
+  if (state.m_moving && *state.m_moving == state.m_epoch) {
+    return false;
+  }
+  if (state.m_ownsSelection) {
+    return state.m_files && !state.m_files->locations.empty();
+  }
+  if (state.m_externalOwner == 0) {
+    return false;
+  }
+  return state.hasExternalTarget(state.m_atoms.gnomeFiles) || state.hasExternalTarget(state.m_atoms.uriList);
 }
 
 bool luciole::X11TextClipboard::hasImage() const { return false; }
@@ -1016,11 +1332,20 @@ void luciole::X11TextClipboard::requestFiles(std::function<void(std::optional<Cl
       state.applyOwner(owner, false);
     }
   }
-  if (!hasFiles()) {
+  if (state.m_ownsSelection) {
+    if (!state.m_files || state.m_files->locations.empty()
+        || (state.m_moving && *state.m_moving == state.m_epoch)) {
+      callback(std::nullopt);
+      return;
+    }
+    callback(ClipboardFiles{*state.m_files, state.m_epoch});
+    return;
+  }
+  if (state.m_externalOwner == 0 || (state.m_moving && *state.m_moving == state.m_epoch)) {
     callback(std::nullopt);
     return;
   }
-  callback(ClipboardFiles{*state.m_files, state.m_epoch});
+  state.requestExternalFiles(std::move(callback));
 }
 
 void luciole::X11TextClipboard::requestImage(std::function<void(std::optional<ClipboardImage>)> callback) {
@@ -1055,31 +1380,39 @@ void luciole::X11TextClipboard::finishMove(
     state.notifyChanged();
     return;
   }
-  if (remaining.locations.empty()) {
-    state.releaseOwnership();
+  const bool wasOwned = state.m_ownsSelection;
+  const auto clearSelection = [&] {
+    auto waiting = state.abortRead();
+    if (!wasOwned && state.m_externalOwner != 0 && state.m_connection != nullptr
+        && state.queryOwner() == state.m_externalOwner) {
+      xcb_set_selection_owner(state.m_connection, XCB_NONE, state.m_atoms.clipboard, XCB_CURRENT_TIME);
+      xcb_flush(state.m_connection);
+    }
+    if (wasOwned) {
+      state.releaseOwnership();
+    } else {
+      state.m_externalOwner = 0;
+      state.m_externalTargets.reset();
+      state.m_externalTargetsKnown = false;
+      state.m_selectionTimestamp = 0;
+    }
     state.clearOwnedContent();
     ++state.m_epoch;
+    state.failCallbacks(waiting);
     state.notifyChanged();
+  };
+  if (remaining.locations.empty()) {
+    clearSelection();
     return;
   }
   auto uriList = encodeFilePayload(remaining, kUriListMime);
   auto gnome = encodeFilePayload(remaining, kGnomeFilesMime);
   auto kdeCut = encodeFilePayload(remaining, kKdeCutMime);
   if (!uriList || !gnome || !kdeCut) {
-    state.releaseOwnership();
-    state.clearOwnedContent();
-    ++state.m_epoch;
-    state.notifyChanged();
+    clearSelection();
     return;
   }
-  state.m_files = remaining;
-  state.m_uriList = std::move(*uriList);
-  state.m_gnomeFiles = std::move(*gnome);
-  state.m_kdeCut = std::move(*kdeCut);
-  state.m_text = state.m_uriList;
-  ++state.m_epoch;
-  state.claimOwnership();
-  state.notifyChanged();
+  state.publishFiles(remaining, std::move(*uriList), std::move(*gnome), std::move(*kdeCut));
 }
 
 void luciole::X11TextClipboard::keyboardFocusEntered() {
@@ -1093,8 +1426,8 @@ void luciole::X11TextClipboard::keyboardFocusEntered() {
       state.applyOwner(owner, false);
     }
   }
-  if (!state.m_ownsSelection && state.m_externalOwner != 0 && !state.m_text && !state.m_read.active) {
-    state.startRead(true);
+  if (!state.m_ownsSelection && state.m_externalOwner != 0) {
+    state.refreshExternalSelection();
   }
 }
 

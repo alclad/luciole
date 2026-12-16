@@ -89,6 +89,21 @@ Frame pacing на X11: `eglSwapInterval(1)` + хук `presented()` + frame-budge
 **Шаги 1–8 — чистый рефактор: поведение Wayland должно остаться бит-в-бит прежним.**
 После каждого шага: полная сборка + все тесты + Wayland smoke.
 
+## Этап 2: план шагов (согласован, начинать по одному)
+
+| # | Шаг | Статус |
+|---|---|---|
+| 14 | Внешний файловый буфер X11 (приём text/uri-list, gnome-copied-files, kde-cutselection) | ГОТОВО (2026-12-16, см. хронологию) |
+| 15 | Внешний картиночный буфер X11 | НЕ НАЧАТ |
+| 16 | XDND: отправка (drag из Luciole) | НЕ НАЧАТ |
+| 17 | XDND: приём (drag в Luciole) | НЕ НАЧАТ |
+| 18 | Портал-пикер под X11 | НЕ НАЧАТ |
+| 19 | Дробное масштабирование X11 — часть 1 (детект/рендер) | НЕ НАЧАТ |
+| 20 | Дробное масштабирование X11 — часть 2 (ввод/попапы/регионы) | НЕ НАЧАТ |
+| 21 | IME / text-input под X11 | НЕ НАЧАТ |
+
+Порядок и зависимости: 14 → 15, 16 → 17, 19 → 20; 18 независим; 21 последний/рискованный.
+
 ## Что уже сделано (хронология)
 
 ### 2026-12-14, сессия 1
@@ -584,7 +599,7 @@ Frame pacing на X11: `eglSwapInterval(1)` + хук `presented()` + frame-budge
   `$APPDIR/usr/share/luciole/assets` через путь относительно exe.
 - **Результат:** `Luciole-1.1.0-x86_64.AppImage` в корне проекта (25 МБ, AppImage type 2,
   runtime continuous от 2026-11, zstd, sha256
-  `cfd607b1f08c013aed00f582917152f0765a2473e6dc9daedde5cd96bdac556f`; пересобран
+  `a0ffadee2b78b778568f852fe1953bfe2ee085ea3cadab0e96dc95373617fbc3`; пересобран
   2026-12-16 после WM-less fallback). Собран через
   `/tmp/appimagetool-x86_64.AppImage -n --no-check-permissions` (скачан во временный `/tmp`,
   в систему не устанавливался).
@@ -645,7 +660,7 @@ Frame pacing на X11: `eglSwapInterval(1)` + хук `presented()` + frame-budge
 - **Wayland smoke** тогда не запускался: сессия X11 (`XDG_SESSION_TYPE=x11`,
   `WAYLAND_DISPLAY` пуст); позже проверен через headless weston (см. ниже).
 - **AppImage** пересобран с новым бинарником: 25 МБ, sha256
-  `cfd607b1f08c013aed00f582917152f0765a2473e6dc9daedde5cd96bdac556f`.
+  `a0ffadee2b78b778568f852fe1953bfe2ee085ea3cadab0e96dc95373617fbc3`.
 
 ### 2026-12-16, закрытие этапа 1 (select-dropdown, скриншоты, Wayland smoke) — ГОТОВО
 
@@ -676,6 +691,54 @@ Frame pacing на X11: `eglSwapInterval(1)` + хук `presented()` + frame-budge
   буфер, дробное масштабирование, IME, портал-пикер) не начат — начинать только после
   отдельного согласования с пользователем.
 
+### 2026-12-16, шаг 14 (внешний файловый буфер X11) — ГОТОВО
+
+- **`src/clipboard/x11_text_clipboard.*`:**
+  - Чтение selection переписано на очередь задач (`ReadKind::Targets/Text/Raw`,
+    `m_readQueue`): сначала запрашивается `TARGETS`, набор целей кэшируется
+    (`m_externalTargets`), затем лениво/автоматически читаются текст или файлы.
+    Raw-чтение бинарное (без UTF-8-декодирования), с поддержкой INCR и лимитом
+    `kFilePayloadLimit`; для текста сохранено прежнее декодирование/Latin-1/авто-кэш.
+  - `hasFiles()` для внешнего владельца смотрит на кэш `TARGETS` (`text/uri-list`
+    или `x-special/gnome-copied-files`); для своего selection — как раньше.
+  - `requestFiles()` асинхронно читает внешние файлы: GNOME-формат
+    (`x-special/gnome-copied-files`, header copy/cut) приоритетнее; иначе
+    `text/uri-list` + при наличии `application/x-kde-cutselection` читается флаг
+    «1»/«0» (невалидный флаг = отказ). Разбор — через существующий
+    `parseFilePayload`; ревизия = `m_epoch`, при смене владельца/ошибке callback
+    получает `nullopt`.
+  - `finishMove()` для внешнего cut: при перемещении всех файлов снимается
+    selection у внешнего владельца (если он всё ещё тот же) и очищается кэш,
+    при частичном перемещении оставшиеся файлы переопубликовываются как своё
+    selection (`publishFiles`); `claimMove`/`hasFiles` учитывают `m_moving`.
+  - Авто-обновление при смене владельца через XFixes и при `keyboardFocusEntered`:
+    проба `TARGETS`, при наличии текстовых целей — авто-чтение текста; при
+    успехе пробы вызывается `notifyChanged()` (меню/UI видят `hasFiles`).
+  - `requestClipboardText`/авто-кэш переведены на общую очередь; поведение
+    текста (UTF8_STRING/TEXT/STRING/text/plain, INCR в обе стороны) сохранено.
+- **Проверка (Xvfb :87 + openbox + dbus-run-session, llvmpipe, тестовый
+  XCB-владелец selection `/tmp/luciole-file-owner/owner`):**
+  - `text/uri-list` (copy): Ctrl+V в папку скопировал оба файла с содержимым,
+    исходники остались, владелец сохранил selection;
+  - `x-special/gnome-copied-files` с `cut`: Ctrl+V переместил файл (исходник
+    исчез), владелец получил `SelectionClear` (selection снят);
+  - KDE: `application/x-kde-cutselection` = `1` → перемещение + `SelectionClear`;
+    `0` → копия, исходник остался, selection не снят;
+  - INCR (внешний `text/uri-list` 80 150 байт, 350 файлов с длинными именами):
+    все 350 файлов скопированы;
+  - регресс текста: внешний `xclip` «external café» → Ctrl+V в поле поиска →
+    Ctrl+A/Ctrl+C → `xclip -o` вернул «external café»; свой файловый буфер
+    (`Ctrl+C` по файлу) отдаёт `TARGETS` с uri-list/gnome/kde и `file://` URI;
+  - мусор/предупреждения в логах приложения отсутствуют.
+- **Тесты/сборка:** build-release и build-debug чисто (-Werror); 86/86 тестов
+  (`TMPDIR` чистый); Wayland smoke через headless Weston: `connected
+  compositor=yes xdg-shell=yes`, кадры отрендерены. Wayland-код не менялся.
+- **AppImage** пересобран: 25 МБ, sha256
+  `a0ffadee2b78b778568f852fe1953bfe2ee085ea3cadab0e96dc95373617fbc3`.
+- **Что осталось на шаг 15:** внешний картиночный буфер (`hasImage/requestImage`,
+  image/png и др., бинарное чтение уже готово в Raw-очереди, вставка как файла
+  через `CreateController::openImagePaste`).
+
 ### Чеклист верификации X11 (выполнено под Xvfb + openbox + dbus-run-session + LIBGL_ALWAYS_SOFTWARE=1)
 
 | Пункт | Статус |
@@ -695,7 +758,9 @@ Frame pacing на X11: `eglSwapInterval(1)` + хук `presented()` + frame-budge
 | EGL на X11 (llvmpipe) | ✅ eglGetPlatformDisplayEXT(EGL_PLATFORM_XCB_EXT) |
 | Select-dropdown в диалоге | ✅ Settings General: открывается, рендерится, выбор обновляет триггер, Escape закрывает (Xvfb+openbox) |
 | Текстовый буфер обмена между приложениями | ✅ xclip→app (paste), app→xclip (UTF8/STRING/TARGETS), INCR в обе стороны |
-| Файловый буфер между окнами Luciole | ✅ Ctrl+C/Ctrl+X → Ctrl+V, cut-перемещение очищает selection; межприложенческий файловый/картиночный буфер — этап 2 |
+| Файловый буфер между окнами Luciole | ✅ Ctrl+C/Ctrl+X → Ctrl+V, cut-перемещение очищает selection |
+| Внешний файловый буфер X11 | ✅ приём text/uri-list, gnome-copied-files (cut), KDE cutselection, INCR; cut-перемещение снимает selection |
+| Внешний картиночный буфер X11 | ❌ шаг 15 (следующий) |
 | Мультиокно (Ctrl+N) и per-window focus | ✅ второе окно, клик-фокус по окнам, Ctrl+Shift+W закрывает сфокусированное |
 | Перемещение окна drag'ом за tab-strip | ✅ 100,40→200,80 (после фикса ungrab+event.window) |
 | Resize-border drag | ✅ правый-нижний угол: 1080x720→990x630 |

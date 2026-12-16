@@ -8,10 +8,10 @@
 #include <memory>
 
 namespace luciole {
-  // ICCCM CLIPBOARD selection implementation: UTF8_STRING/STRING text with INCR for
-  // large payloads, XFixes ownership notifications, and an in-process file selection
-  // cache (copy/cut/paste of files works between Luciole windows; inter-application
-  // file clipboard and image offers are stage 2).
+  // ICCCM CLIPBOARD selection implementation: UTF8_STRING/STRING text, file offers
+  // (text/uri-list, x-special/gnome-copied-files, application/x-kde-cutselection)
+  // both published and read from foreign owners with INCR support, XFixes ownership
+  // notifications. Image offers and XDND drag-and-drop are later stage-2 steps.
   //
   // The clipboard owns a private XCB connection so its utility window can serve
   // SelectionRequest events from the main poll loop without coupling lib/x11's event
