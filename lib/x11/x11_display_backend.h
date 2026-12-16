@@ -140,6 +140,9 @@ public:
   void registerToplevel(xcb_window_t window, X11ToplevelPlatform* platform);
   void unregisterToplevel(xcb_window_t window);
   void updateSurfaceOutput(xcb_window_t window);
+  bool hasWindowManager() const noexcept;
+  void setActiveDrag(X11ToplevelPlatform* drag) noexcept { m_activeDrag = drag; }
+  X11ToplevelPlatform* activeDrag() const noexcept { return m_activeDrag; }
 
   // Role-handle → window registry so a popup can resolve its parent's geometry from the
   // opaque RoleHandle the facade passes (toplevel or another popup).
@@ -200,6 +203,7 @@ private:
   std::unordered_map<std::string, display::OutputHandle> m_outputHandleByName;
   std::unordered_map<xcb_window_t, X11SurfacePlatform*> m_windows;
   std::unordered_map<xcb_window_t, X11ToplevelPlatform*> m_toplevels;
+  X11ToplevelPlatform* m_activeDrag = nullptr;
   std::unordered_map<display::RoleHandle, xcb_window_t> m_roleWindows;
   std::vector<X11PopupPlatform*> m_grabStack;
   std::unordered_map<display::SurfaceHandle, display::OutputHandle> m_surfaceOutputMap;

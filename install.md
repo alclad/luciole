@@ -199,3 +199,35 @@ sudo rm -rf /usr/local/share/wayland-protocols /usr/local/include/wayland-protoc
 ```
 
 (`appimagetool` скачан только в `/tmp` и в систему не устанавливался.)
+
+### 2026-12-16, доустановка для проверки X11-фолбэка и тестов (Debian 13)
+
+Запрошены:
+
+```
+openbox webp-pixbuf-loader ffmpeg libjxl-gdk-pixbuf libavif-gdk-pixbuf heif-gdk-pixbuf
+```
+
+Назначение: `openbox` — регресс-тест X11-ветки с реальным WM (EWMH);
+`ffmpeg` + gdk-pixbuf-загрузчики WebP/JPEG XL/AVIF/HEIF — зависимости headless-тестов
+`preview-metadata` и `thumbnail` (без них они падали на отсутствии `ffmpeg` и лоадеров).
+
+Новые пакеты (13, включая зависимости):
+
+```
+ffmpeg libavdevice61 webp-pixbuf-loader
+libid3tag0 libimlib2t64 libobrender32v5 libobt2v5 obconf openbox scrot
+heif-gdk-pixbuf libavif-gdk-pixbuf libjxl-gdk-pixbuf
+```
+
+Обновлены (НЕ новые): `libheif1` и плагины `libheif-plugin-libde265/x265/aomenc/j2kdec/dav1d`
+(amd64/i386, 11 пакетов) `1.23.6-2~deb13u1 -> 1.23.7-2~deb13u1` (пришли с `heif-gdk-pixbuf`).
+
+Удаление этих пакетов:
+
+```sh
+sudo apt purge -y ffmpeg libavdevice61 webp-pixbuf-loader libid3tag0 libimlib2t64 \
+  libobrender32v5 libobt2v5 obconf openbox scrot heif-gdk-pixbuf \
+  libavif-gdk-pixbuf libjxl-gdk-pixbuf
+sudo apt autoremove --purge -y
+```

@@ -52,6 +52,69 @@ namespace {
     }
   }
 
+  display::WindowResizeEdges resizeEdgeFlags(std::uint32_t direction) {
+    switch (direction) {
+    case kMoveResizeTopLeft:
+      return {.left = true, .top = true};
+    case kMoveResizeTop:
+      return {.top = true};
+    case kMoveResizeTopRight:
+      return {.right = true, .top = true};
+    case kMoveResizeRight:
+      return {.right = true};
+    case kMoveResizeBottomRight:
+      return {.right = true, .bottom = true};
+    case kMoveResizeBottom:
+      return {.bottom = true};
+    case kMoveResizeBottomLeft:
+      return {.left = true, .bottom = true};
+    case kMoveResizeLeft:
+      return {.left = true};
+    default:
+      return {};
+    }
+  }
+
+  bool queryPointerRoot(xcb_connection_t* connection, xcb_window_t root, std::int32_t& rootX, std::int32_t& rootY) {
+    const xcb_query_pointer_cookie_t cookie = xcb_query_pointer(connection, root);
+    xcb_query_pointer_reply_t* reply = xcb_query_pointer_reply(connection, cookie, nullptr);
+    if (reply == nullptr) {
+      return false;
+    }
+    rootX = reply->root_x;
+    rootY = reply->root_y;
+    free(reply);
+    return true;
+  }
+
+  bool queryWindowGeometry(
+      xcb_connection_t* connection, xcb_window_t window, xcb_window_t root, display::WindowGeometry& geometry
+  ) {
+    const xcb_get_geometry_cookie_t geometryCookie = xcb_get_geometry(connection, window);
+    xcb_get_geometry_reply_t* geometryReply = xcb_get_geometry_reply(connection, geometryCookie, nullptr);
+    if (geometryReply == nullptr) {
+      return false;
+    }
+    const std::uint32_t width = geometryReply->width;
+    const std::uint32_t height = geometryReply->height;
+    free(geometryReply);
+    const xcb_translate_coordinates_cookie_t translateCookie =
+        xcb_translate_coordinates(connection, window, root, 0, 0);
+    xcb_translate_coordinates_reply_t* translated =
+        xcb_translate_coordinates_reply(connection, translateCookie, nullptr);
+    if (translated == nullptr) {
+      return false;
+    }
+    geometry = display::WindowGeometry{
+        .x = static_cast<std::int32_t>(translated->dst_x),
+        .y = static_cast<std::int32_t>(translated->dst_y),
+        .width = width,
+        .height = height,
+    };
+    free(translated);
+    return true;
+  }
+
 } // namespace
 
 X11ToplevelPlatform::X11ToplevelPlatform(ToplevelSurface& owner, X11DisplayBackend& backend)
@@ -115,6 +178,7 @@ display::RoleHandle X11ToplevelPlatform::create(const ToplevelSurfaceConfig& con
 }
 
 void X11ToplevelPlatform::destroy() {
+  handleDragEnd();
   if (m_created) {
     m_backend.unregisterToplevel(m_window);
     m_backend.unregisterRole(reinterpret_cast<display::RoleHandle>(this));
@@ -150,15 +214,21 @@ void X11ToplevelPlatform::beginMoveResize(std::uint32_t direction) {
   if (connection == nullptr || m_window == 0) {
     return;
   }
-  const xcb_query_pointer_cookie_t cookie = xcb_query_pointer(connection, m_backend.root());
-  xcb_query_pointer_reply_t* reply = xcb_query_pointer_reply(connection, cookie, nullptr);
+  if (!m_backend.hasWindowManager()) {
+    // No window manager owns _NET_WM_MOVERESIZE: handle the drag ourselves from
+    // subsequent pointer motion events while the button's implicit grab is active.
+    // A maximized/fullscreen window has no normal geometry to drag from.
+    if (m_maximized || m_fullscreen) {
+      return;
+    }
+    if (!m_dragActive) {
+      beginManualDrag(direction);
+    }
+    return;
+  }
   std::int32_t rootX = 0;
   std::int32_t rootY = 0;
-  if (reply != nullptr) {
-    rootX = reply->root_x;
-    rootY = reply->root_y;
-    free(reply);
-  }
+  (void)queryPointerRoot(connection, m_backend.root(), rootX, rootY);
   // The implicit pointer grab created by the ButtonPress that started the move/resize
   // would make the WM's XGrabPointer fail with AlreadyGrabbed; release ours first.
   xcb_ungrab_pointer(connection, XCB_CURRENT_TIME);
@@ -167,6 +237,81 @@ void X11ToplevelPlatform::beginMoveResize(std::uint32_t direction) {
       static_cast<std::uint32_t>(rootX), static_cast<std::uint32_t>(rootY), direction, 1, 1
   );
   xcb_flush(connection);
+}
+
+void X11ToplevelPlatform::beginManualDrag(std::uint32_t direction) {
+  xcb_connection_t* connection = m_backend.connection();
+  if (connection == nullptr || m_window == 0) {
+    return;
+  }
+  std::int32_t rootX = 0;
+  std::int32_t rootY = 0;
+  display::WindowGeometry rect;
+  if (!queryPointerRoot(connection, m_backend.root(), rootX, rootY)
+      || !queryWindowGeometry(connection, m_window, m_backend.root(), rect)) {
+    return;
+  }
+  m_dragActive = true;
+  m_dragResize = direction != kMoveResizeMove;
+  m_dragDirection = direction;
+  m_dragStartRootX = rootX;
+  m_dragStartRootY = rootY;
+  m_dragStartRect = rect;
+  m_dragLastRect = rect;
+  m_dragHasLastRect = true;
+  m_backend.setActiveDrag(this);
+}
+
+void X11ToplevelPlatform::configureGeometry(const display::WindowGeometry& geometry) {
+  xcb_connection_t* connection = m_backend.connection();
+  if (connection == nullptr || m_window == 0) {
+    return;
+  }
+  const std::uint32_t width = std::max<std::uint32_t>(1, geometry.width);
+  const std::uint32_t height = std::max<std::uint32_t>(1, geometry.height);
+  const std::uint32_t values[] = {
+      static_cast<std::uint32_t>(geometry.x),
+      static_cast<std::uint32_t>(geometry.y),
+      width,
+      height,
+  };
+  xcb_configure_window(
+      connection, m_window,
+      XCB_CONFIG_WINDOW_X | XCB_CONFIG_WINDOW_Y | XCB_CONFIG_WINDOW_WIDTH | XCB_CONFIG_WINDOW_HEIGHT, values
+  );
+  xcb_flush(connection);
+  m_width = width;
+  m_height = height;
+}
+
+void X11ToplevelPlatform::handleDragMotion(std::int32_t rootX, std::int32_t rootY) {
+  if (!m_dragActive) {
+    return;
+  }
+  const std::int32_t dx = rootX - m_dragStartRootX;
+  const std::int32_t dy = rootY - m_dragStartRootY;
+  const display::WindowGeometry geometry = m_dragResize
+      ? display::resizedWindowGeometry(
+            m_dragStartRect, resizeEdgeFlags(m_dragDirection), dx, dy, m_minWidth, m_minHeight
+        )
+      : display::movedWindowGeometry(m_dragStartRect, dx, dy);
+  if (m_dragHasLastRect && geometry == m_dragLastRect) {
+    return;
+  }
+  m_dragLastRect = geometry;
+  m_dragHasLastRect = true;
+  configureGeometry(geometry);
+}
+
+void X11ToplevelPlatform::handleDragEnd() {
+  if (!m_dragActive) {
+    return;
+  }
+  m_dragActive = false;
+  m_dragHasLastRect = false;
+  if (m_backend.activeDrag() == this) {
+    m_backend.setActiveDrag(nullptr);
+  }
 }
 
 void X11ToplevelPlatform::beginMove(std::uint32_t /*serial*/) { beginMoveResize(kMoveResizeMove); }
@@ -197,15 +342,97 @@ void X11ToplevelPlatform::sendNetWmState(std::uint32_t action, xcb_atom_t first,
   xcb_flush(connection);
 }
 
+void X11ToplevelPlatform::setNetWmStateProperty(bool maximized, bool fullscreen) {
+  xcb_connection_t* connection = m_backend.connection();
+  if (connection == nullptr || m_window == 0) {
+    return;
+  }
+  const X11Atoms& atoms = m_backend.atoms();
+  xcb_atom_t states[3];
+  std::size_t count = 0;
+  if (maximized) {
+    states[count++] = atoms.netWmStateMaximizedVert;
+    states[count++] = atoms.netWmStateMaximizedHorz;
+  }
+  if (fullscreen) {
+    states[count++] = atoms.netWmStateFullscreen;
+  }
+  if (count == 0) {
+    xcb_delete_property(connection, m_window, atoms.netWmState);
+  } else {
+    xcb_change_property(
+        connection, XCB_PROP_MODE_REPLACE, m_window, atoms.netWmState, XCB_ATOM_ATOM, 32,
+        static_cast<std::uint32_t>(count), states
+    );
+  }
+  xcb_flush(connection);
+}
+
+void X11ToplevelPlatform::applyManagedState(bool maximized, bool fullscreen) {
+  xcb_connection_t* connection = m_backend.connection();
+  if (connection == nullptr || m_window == 0) {
+    return;
+  }
+  const bool nowAny = maximized || fullscreen;
+  if (!m_maximized && !m_fullscreen && nowAny) {
+    display::WindowGeometry current;
+    if (queryWindowGeometry(connection, m_window, m_backend.root(), current)) {
+      m_normalRect = current;
+      m_hasNormalRect = true;
+    }
+  }
+  setNetWmStateProperty(maximized, fullscreen);
+  display::WindowGeometry target;
+  bool haveTarget = false;
+  if (nowAny) {
+    if (const xcb_screen_t* screen = m_backend.screen(); screen != nullptr) {
+      target.x = 0;
+      target.y = 0;
+      target.width = screen->width_in_pixels;
+      target.height = screen->height_in_pixels;
+      haveTarget = true;
+    }
+  } else if (m_hasNormalRect) {
+    target = m_normalRect;
+    haveTarget = true;
+  }
+  if (haveTarget) {
+    configureGeometry(target);
+  }
+  m_maximized = maximized;
+  m_fullscreen = fullscreen;
+  if (!nowAny) {
+    m_hasNormalRect = false;
+  }
+  applyConfigure();
+  m_backend.updateSurfaceOutput(m_window);
+}
+
 void X11ToplevelPlatform::setMaximized(bool on) {
   const X11Atoms& atoms = m_backend.atoms();
-  sendNetWmState(
-      on ? kNetWmStateAdd : kNetWmStateRemove, atoms.netWmStateMaximizedVert, atoms.netWmStateMaximizedHorz
-  );
+  if (m_backend.hasWindowManager()) {
+    sendNetWmState(
+        on ? kNetWmStateAdd : kNetWmStateRemove, atoms.netWmStateMaximizedVert, atoms.netWmStateMaximizedHorz
+    );
+    return;
+  }
+  refreshState();
+  if (m_maximized == on) {
+    return;
+  }
+  applyManagedState(on, m_fullscreen);
 }
 
 void X11ToplevelPlatform::setFullscreen(bool on) {
-  sendNetWmState(on ? kNetWmStateAdd : kNetWmStateRemove, m_backend.atoms().netWmStateFullscreen, XCB_ATOM_NONE);
+  if (m_backend.hasWindowManager()) {
+    sendNetWmState(on ? kNetWmStateAdd : kNetWmStateRemove, m_backend.atoms().netWmStateFullscreen, XCB_ATOM_NONE);
+    return;
+  }
+  refreshState();
+  if (m_fullscreen == on) {
+    return;
+  }
+  applyManagedState(m_maximized, on);
 }
 
 void X11ToplevelPlatform::setTitle(const std::string& title) {

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "display/manual_window_geometry.h"
 #include "display/role_platform.h"
 
 #include <xcb/xcb.h>
@@ -40,6 +41,8 @@ public:
   void handleClose();
   void handleStateChange();
   void refreshState();
+  void handleDragMotion(std::int32_t rootX, std::int32_t rootY);
+  void handleDragEnd();
 
   xcb_window_t window() const noexcept { return m_window; }
 
@@ -48,6 +51,10 @@ private:
   void updateNormalHints();
   void sendNetWmState(std::uint32_t action, xcb_atom_t first, xcb_atom_t second);
   void beginMoveResize(std::uint32_t direction);
+  void beginManualDrag(std::uint32_t direction);
+  void configureGeometry(const display::WindowGeometry& geometry);
+  void setNetWmStateProperty(bool maximized, bool fullscreen);
+  void applyManagedState(bool maximized, bool fullscreen);
 
   ToplevelSurface& m_owner;
   X11DisplayBackend& m_backend;
@@ -60,4 +67,16 @@ private:
   bool m_fullscreen = false;
   bool m_activated = false;
   bool m_created = false;
+
+  // WM-less fallback: client-side interactive move/resize and state geometry.
+  bool m_dragActive = false;
+  bool m_dragResize = false;
+  std::uint32_t m_dragDirection = 0;
+  std::int32_t m_dragStartRootX = 0;
+  std::int32_t m_dragStartRootY = 0;
+  display::WindowGeometry m_dragStartRect;
+  display::WindowGeometry m_dragLastRect;
+  bool m_dragHasLastRect = false;
+  bool m_hasNormalRect = false;
+  display::WindowGeometry m_normalRect;
 };

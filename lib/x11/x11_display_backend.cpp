@@ -174,6 +174,7 @@ void X11DisplayBackend::cleanup() {
   }
   m_seatHandler.cleanup();
   m_grabStack.clear();
+  m_activeDrag = nullptr;
   m_roleWindows.clear();
   m_windows.clear();
   m_toplevels.clear();
@@ -287,6 +288,13 @@ void X11DisplayBackend::routeEvent(xcb_generic_event_t* event) {
   case XCB_MOTION_NOTIFY: {
     const auto* e = reinterpret_cast<const xcb_button_press_event_t*>(event);
     const bool isButton = type != XCB_MOTION_NOTIFY;
+    if (X11ToplevelPlatform* drag = m_activeDrag; drag != nullptr
+        && (type == XCB_MOTION_NOTIFY || type == XCB_BUTTON_RELEASE)) {
+      drag->handleDragMotion(e->root_x, e->root_y);
+      if (type == XCB_BUTTON_RELEASE) {
+        drag->handleDragEnd();
+      }
+    }
     display::SurfaceHandle target = nullptr;
     std::int16_t localX = e->event_x;
     std::int16_t localY = e->event_y;
@@ -431,7 +439,47 @@ void X11DisplayBackend::registerToplevel(xcb_window_t window, X11ToplevelPlatfor
   m_toplevels[window] = platform;
 }
 
-void X11DisplayBackend::unregisterToplevel(xcb_window_t window) { m_toplevels.erase(window); }
+void X11DisplayBackend::unregisterToplevel(xcb_window_t window) {
+  const auto it = m_toplevels.find(window);
+  if (it != m_toplevels.end()) {
+    if (m_activeDrag == it->second) {
+      m_activeDrag = nullptr;
+    }
+    m_toplevels.erase(it);
+  }
+}
+
+bool X11DisplayBackend::hasWindowManager() const noexcept {
+  if (m_connection == nullptr || m_root == 0) {
+    return false;
+  }
+  const xcb_get_property_cookie_t cookie = xcb_get_property(
+      m_connection, 0, m_root, m_atoms.netSupportingWmCheck, XCB_ATOM_WINDOW, 0, 1
+  );
+  xcb_get_property_reply_t* reply = xcb_get_property_reply(m_connection, cookie, nullptr);
+  if (reply == nullptr) {
+    return false;
+  }
+  bool present = reply->type == XCB_ATOM_WINDOW && reply->format == 32
+      && xcb_get_property_value_length(reply) >= static_cast<int>(sizeof(xcb_window_t));
+  xcb_window_t managerWindow = 0;
+  if (present) {
+    managerWindow = *static_cast<const xcb_window_t*>(xcb_get_property_value(reply));
+    present = managerWindow != 0;
+  }
+  free(reply);
+  if (!present) {
+    return false;
+  }
+  const xcb_get_window_attributes_cookie_t attributesCookie = xcb_get_window_attributes(m_connection, managerWindow);
+  xcb_get_window_attributes_reply_t* attributes =
+      xcb_get_window_attributes_reply(m_connection, attributesCookie, nullptr);
+  if (attributes == nullptr) {
+    return false;
+  }
+  free(attributes);
+  return true;
+}
 
 void X11DisplayBackend::registerRole(display::RoleHandle role, xcb_window_t window) {
   if (role != nullptr) {

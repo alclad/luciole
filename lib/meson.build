@@ -121,6 +121,7 @@ _noctalia_ui_sources = files(
   'core/ui_phase.cpp',
   'core/ui_strings.cpp',
   'display/display_connection.cpp',
+  'display/manual_window_geometry.cpp',
   'display/popup_positioner.cpp',
   'display/seat.cpp',
   'display/xkb_keyboard.cpp',

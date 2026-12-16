@@ -35,6 +35,7 @@ test_table = [
   {'name': 'ws-discovery', 'deps': [fs_dep], 'env': gio_env, 'wrapper': files('ws_discovery_test.py')},
   {'name': 'input-lifetime', 'deps': [noctalia_ui_dep]},
   {'name': 'popup-positioner', 'deps': [noctalia_ui_dep], 'setup': false},
+  {'name': 'manual-window-geometry', 'deps': [noctalia_ui_dep], 'setup': false},
   {'name': 'window-move-gesture', 'deps': [model_dep]},
   {'name': 'window-resize-border', 'deps': [model_dep]},
   {'name': 'tab-workspace', 'deps': [browser_dep]},

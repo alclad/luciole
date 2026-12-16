@@ -84,7 +84,7 @@ Frame pacing на X11: `eglSwapInterval(1)` + хук `presented()` + frame-budge
 | 10 | X11-попапы | ГОТОВО: контекстные меню/подменю/диалоги открываются и рендерятся под X11; Escape/клик-вне закрывают; проверено под Xvfb+openbox |
 | 11 | X11-буфер обмена | ГОТОВО: ICCCM CLIPBOARD (UTF8_STRING/TEXT/STRING/text/plain), TARGETS/TIMESTAMP, INCR в обе стороны, XFixes-нотификации, локальный кэш файлов (copy/cut/paste); проверено под Xvfb+openbox+xclip
 | 12 | Полировка X11 | ГОТОВО: WM-закрытие (ClientMessage→handleClose), CSD-кнопка закрытия (local x≈W-18,y≈20), DesktopIntegration.activate X11-ветка, ввод/focus — всё проверено под Xvfb+openbox |
-| 13 | Верификация + docs + tooling | ГОТОВО: docs (SCOPE/PACKAGING/building/architecture), CI-нога Alpine -Dx11=disabled, `SHOTS_BACKEND=x11` в tools/screenshots.sh, чеклист ниже. Найдены/исправлены EWMH-баги (move/resize/max/minimize/fullscreen/activate), гонка модификаторов X11 и xdotool-F-клавиши. Остаток этапа 1 — WM-less ручной move/resize/maximize fallback (не реализован) |
+| 13 | Верификация + docs + tooling | ГОТОВО: docs (SCOPE/PACKAGING/building/architecture), CI-нога Alpine -Dx11=disabled, `SHOTS_BACKEND=x11` в tools/screenshots.sh, чеклист ниже. Найдены/исправлены EWMH-баги (move/resize/max/minimize/fullscreen/activate), гонка модификаторов X11 и xdotool-F-клавиши. WM-less ручной move/resize/maximize/fullscreen fallback реализован 2026-12-16 (см. хронологию) |
 
 **Шаги 1–8 — чистый рефактор: поведение Wayland должно остаться бит-в-бит прежним.**
 После каждого шага: полная сборка + все тесты + Wayland smoke.
@@ -544,9 +544,8 @@ Frame pacing на X11: `eglSwapInterval(1)` + хук `presented()` + frame-budge
     split-view (raw 69) — две панели; в скриншоте tabs-split-view корректный split;
   - bare Xvfb :91 без WM и bare Xephyr :90 без WM: окно 1080x720 открывается/рендерится
     (1285 цветов), клик и Ctrl+Q завершают чисто.
-  - **Не сделано:** WM-less ручной move/resize/maximize fallback (пункт плана шага 12):
-    без WM _NET_WM_MOVERESIZE никто не обрабатывает; базовый запуск/рендер/ввод/закрытие
-    работают. Оставить на этап 2 / отдельную задачу.
+  - **Не сделано на тот момент:** WM-less ручной move/resize/maximize fallback (пункт
+    плана шага 12) — реализован 2026-12-16, см. хронологию ниже.
 - **Сборка/тесты/окружение:** build-debug/build-x11/build-nox11 чистые; 85/85 тестов
   (serially); Wayland smoke connected compositor=yes. **Урок:** если тесты массово падают
   по inotify (11 сюит: trash/create/rename/batch-rename/places/icon-theme/
@@ -585,7 +584,8 @@ Frame pacing на X11: `eglSwapInterval(1)` + хук `presented()` + frame-budge
   `$APPDIR/usr/share/luciole/assets` через путь относительно exe.
 - **Результат:** `Luciole-1.1.0-x86_64.AppImage` в корне проекта (25 МБ, AppImage type 2,
   runtime continuous от 2026-11, zstd, sha256
-  `fe1720a49b40ef7377bca6f746bbdc38b01e26119ac2d67b2a2bcf8db1f9c953`). Собран через
+  `cfd607b1f08c013aed00f582917152f0765a2473e6dc9daedde5cd96bdac556f`; пересобран
+  2026-12-16 после WM-less fallback). Собран через
   `/tmp/appimagetool-x86_64.AppImage -n --no-check-permissions` (скачан во временный `/tmp`,
   в систему не устанавливался).
 - **Проверка:** `./Luciole-1.1.0-x86_64.AppImage --version` → `luciole 1.1.0 (appimage)`.
@@ -606,6 +606,46 @@ Frame pacing на X11: `eglSwapInterval(1)` + хук `presented()` + frame-budge
   коммит `e7e3ca2` `feat(x11): add X11 backend with backend-neutral display layer`
   (135 files, +9693/−2113), push в `main` (fast-forward `019e9e81..e7e3ca2`).
   `AGENTS.md` и `install.md` включены в коммит.
+
+### 2026-12-16, WM-less fallback X11 (move/resize/maximize/fullscreen) — ГОТОВО
+
+- **Определение WM:** `X11DisplayBackend::hasWindowManager()` (по `_NET_SUPPORTING_WM_CHECK`
+  на root + проверка, что окно-проверка ещё существует). Без WM включается клиентский
+  fallback, с WM — прежний EWMH-путь (поведение не изменено).
+- **Геометрия:** вынесена в нейтральный `lib/display/manual_window_geometry.h/.cpp`
+  (`movedWindowGeometry`, `resizedWindowGeometry` с клампингом к min size и фиксацией
+  противоположного края для left/top). Тест `tests/manual_window_geometry_test.cpp`
+  (move, все рёбра, углы, min-clamp, нулевой минимум), зарегистрирован в tests/meson.build —
+  теперь **86 тестов**.
+- **`lib/x11/x11_toplevel.*`:** fallback для move/resize: на `beginMove/beginResize`
+  запоминаются root-координаты указателя и прямоугольник окна (`xcb_get_geometry` +
+  `xcb_translate_coordinates`); на `MotionNotify`/`ButtonRelease` (через `m_activeDrag`
+  бэкенда) окно двигается/ресайзится `xcb_configure_window`. Для maximize/fullscreen без WM:
+  сохраняется нормальная геометрия, окно переводится в `0,0 screenW×screenH`,
+  самостоятельно пишется свойство `_NET_WM_STATE` (MAXIMIZED_VERT/HORZ или FULLSCREEN),
+  состояние применяется сразу через `applyConfigure()`; restore возвращает нормальную
+  геометрию. Drag игнорируется для maximized/fullscreen. `minimize()` без WM остаётся
+  no-op (EWMH-сообщение уходит в root; намеренно не unmap'им окно без WM, чтобы не потерять
+  его). `X11DisplayBackend` роутит motion/release активному drag'у, сбрасывает drag в
+  `unregisterToplevel`/`cleanup`.
+- **Проверка (bare Xvfb :90, без WM, llvmpipe, dbus-run-session):** move 0,0→40,20;
+  resize BR 1080×720→960×660 (origin 40,20); resize TL 960×660→930×640 (origin 70,40);
+  maximize кнопкой 0,0 1280×800; restore 70,40 930×640; drag в maximized игнорируется;
+  F11 fullscreen 1280×800 / restore 70,40 930×640.
+- **Проверка с WM (Xvfb :91 + openbox):** EWMH-путь не сломан: move 100,40→140,60;
+  resize 960×660; maximize 0,0 1280×800; restore 140,60 960×660; F11 fullscreen/restore.
+- **Тесты Debian 13:** 86/86 (`TMPDIR=/tmp/luciole-testtmp`; см. урок ниже).
+  До установки тест-зависимостей падали: `thumbnail` (не было WebP/JPEG XL gdk-pixbuf
+  лоадеров), `preview-metadata` (не было `ffmpeg`); после доустановки
+  `webp-pixbuf-loader`, `libjxl-gdk-pixbuf`, `libavif-gdk-pixbuf`, `heif-gdk-pixbuf`,
+  `ffmpeg` — проходят. `miller-columns` падает при большом/грязном `/tmp` (гонка
+  `metadataPending` при сидировании пути в тесте), с чистым `TMPDIR` проходит —
+  это окружение, не регрессия. Для регресс-теста с WM доустановлен `openbox`
+  (записано в `install.md`).
+- **Wayland smoke** на этой машине не запускался: сессия X11 (`XDG_SESSION_TYPE=x11`,
+  `WAYLAND_DISPLAY` пуст).
+- **AppImage** пересобран с новым бинарником: 25 МБ, sha256
+  `cfd607b1f08c013aed00f582917152f0765a2473e6dc9daedde5cd96bdac556f`.
 
 ### Чеклист верификации X11 (выполнено под Xvfb + openbox + dbus-run-session + LIBGL_ALWAYS_SOFTWARE=1)
 
@@ -632,7 +672,7 @@ Frame pacing на X11: `eglSwapInterval(1)` + хук `presented()` + frame-budge
 | Resize-border drag | ✅ правый-нижний угол: 1080x720→990x630 |
 | Maximize double-click по strip / F11 fullscreen | ✅ 1280x800 maximize/restore, F11 fullscreen toggle |
 | F2 inline rename / F3 split view | ✅ открываются (raw keycodes из-за xdotool F-квирка под Xvfb) |
-| Bare Xvfb / bare Xephyr без WM | ✅ запуск, рендер (1285 цветов), клик, Ctrl+Q; ❌ ручной move/resize/maximize fallback не реализован |
+| Bare Xvfb / bare Xephyr без WM | ✅ запуск, рендер, клик, Ctrl+Q; ✅ ручной move/resize/maximize/fullscreen fallback (проверено на bare Xvfb :90; minimize без WM — no-op) |
 | Скриншоты X11 (tools/screenshots.sh SHOTS_BACKEND=x11) | ✅ 9 webp 1080x720 (grid/list/columns/split/settings и др.) |
 | Портал-пикер под X11 | ❌ отключён (этап 2+) |
 
@@ -645,7 +685,9 @@ X11-прогон tools/screenshots.sh — /tmp/luciole-cb/shots-x11/*.webp.
 # baseline (из корня проекта):
 meson setup build-debug --buildtype=debug
 ninja -C build-debug
-meson test -C build-debug          # все ~85 headless-сюит, композитор не нужен
+meson test -C build-debug          # все ~86 headless-сюит, композитор не нужен
+# если /tmp замусорен и miller-columns флакает — чистый TMPDIR:
+# TMPDIR=$(mktemp -d) meson test -C build-debug
 # или через just (justfile в корне): just configure debug && just build debug
 ```
 
